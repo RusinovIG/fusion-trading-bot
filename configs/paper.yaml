@@ -1,0 +1,13 @@
+# A session: strategies run side by side on live prices, with simulated fills.
+# Nothing here can place an order. A key with only the Read scope is enough.
+name: BTC paper
+pair: BTC-EUR
+interval: 5m
+poll: 15s
+cash: 1000    # per strategy, in the quote asset
+
+strategies:
+  - strategy: buy-and-hold
+  - strategy: sma-cross
+  - strategy: rsi-reversion
+  - strategy: breakout
