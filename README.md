@@ -2,6 +2,8 @@
 
 Write a trading strategy once, test it on historical candles, compare it with others, then run it on live prices: on paper or with real orders on [Bitpanda Fusion](https://docs.fusion.bitpanda.com/).
 
+![The dashboard comparing five strategies on synthetic data](docs/dashboard.jpg)
+
 It is a single Go program with a local dashboard, meant as a base for your own bot.
 
 > **This is not financial advice, and it comes without any warranty.** The included strategies are examples. Good backtest results say little about the future. Fusion has no sandbox: live mode trades with real money. This is an independent project, not a Bitpanda product.
@@ -51,10 +53,11 @@ One strategy per session can trade with real money while the others run on paper
 ## Read the dashboard
 
 - **Strategies by dataset** shows one suite across all its datasets. Look here first: a strategy that shines on one dataset and fails on the rest is probably fitted to it.
-- **Strategies** has the totals for one dataset. Click a row to see that strategy's trades on the price chart and in the table. Untick a row to hide it.
+- **Strategies**, on the right of a run, has the totals. Click one to see its trades on the price chart and in the table, with details below. Untick it to hide its lines. **Compare all** shows every number side by side.
 - **vs market** is the return minus the price change over the same period, in percentage points.
 - **Max drawdown** is the worst fall from a previous peak.
-- Drag across a chart to zoom and double-click to reset.
+- Scroll on the charts to zoom, drag to move and double-click to see everything. Click a trade to find it on the chart.
+- With the keyboard: arrow keys read values, `+` and `-` zoom, `Escape` resets.
 
 The dashboard has no login. It only listens on your own computer, never sees API keys and can't trade.
 

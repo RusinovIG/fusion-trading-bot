@@ -1,0 +1,269 @@
+// One comparison: a backtest or a session.
+
+import { Stack, paintCandles, paintLines } from "./charts.js";
+import { command } from "./forms.js";
+import { api, color, compact, describe, fill, h, live, main, minute, moment, number, percent, plain, points, price, quote, signed, stale, state, synthetic, tone } from "./util.js";
+
+let current = null;
+
+export function closeRun() {
+  clearTimeout(current?.timer);
+  current?.stack.destroy();
+  current = null;
+}
+
+export async function showRun(id, setups) {
+  const r = await api("/api/runs/" + encodeURIComponent(id));
+  current = new RunView(id, setups);
+  current.load(r);
+  fill(main, current.el);
+}
+
+const metric = f => s => f(s.metrics);
+const columns = [
+  { name: "Return", get: metric(m => m.return), show: signed, tone: true },
+  { name: "vs market", get: (s, r) => s.metrics.return - r.market, show: points, tone: true, title: "Return minus the price change over the same period, in percentage points" },
+  { name: "Per year", get: metric(m => m.cagr), show: signed, title: "Annualised return, shown for periods of 90 days or more" },
+  { name: "Max drawdown", get: metric(m => m.maxDrawdown), show: percent, title: "Worst fall from a previous peak" },
+  { name: "Sharpe", get: metric(m => m.sharpe), show: plain, title: "Annualised return per unit of volatility, shown for periods of 30 days or more" },
+  { name: "Profit factor", get: metric(m => m.profitFactor), show: plain, title: "Profits divided by losses of all sells" },
+  { name: "Win rate", get: metric(m => m.winRate), show: v => percent(v, 0), title: "Share of sells that made a profit after fees" },
+  { name: "Trades", get: metric(m => m.trades), show: v => plain(v, 0) },
+  { name: "Time invested", get: metric(m => m.exposure), show: v => percent(v, 0) },
+  { name: "Fees", get: metric(m => m.fees), show: v => plain(v) },
+];
+
+const ranges = [["1D", 1], ["1W", 7], ["1M", 30], ["3M", 91], ["6M", 182], ["1Y", 365]];
+
+class RunView {
+  constructor(id, setups) {
+    Object.assign(this, { id, setups, hidden: new Set(), pick: null, sort: null, tab: "trades", all: false });
+    const legend = () => h("div", { class: "legend" });
+    const share = (v, step) => percent(v, step < 0.001 ? 2 : step < 0.01 ? 1 : 0);
+    const shown = field => this.list.filter(s => !this.hidden.has(s.i)).map(s => ({ values: s[field], stroke: s.stroke, on: s.i === this.pick }));
+    const returns = () => [...this.hidden.has("market") ? [] : [this.market], ...shown("returns")];
+    const lines = series => ({
+      extent: (a, b) => {
+        let lo = 0, hi = 0;
+        for (const s of series()) for (let i = a; i <= b; i++) { const v = s.values[i]; if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+        return [lo, hi];
+      },
+      paint: (p, ctx, a, b) => paintLines(this.stack, p, ctx, a, b, series()),
+      format: share, exact: v => percent(v), legend: legend(),
+    });
+    this.panes = [
+      {
+        weight: 5, legend: legend(),
+        extent: (a, b) => {
+          let lo = Infinity, hi = -Infinity;
+          for (let i = a; i <= b; i++) { lo = Math.min(lo, this.bars[i].l); hi = Math.max(hi, this.bars[i].h); }
+          return [lo - (hi - lo) * 0.14, hi]; // volume goes below
+        },
+        paint: (p, ctx, a, b) => { const s = this.list[this.pick]; paintCandles(this.stack, p, ctx, a, b, this.bars, s && { trades: s.at, held: s.held, stroke: s.stroke }); },
+        format: (v, step) => plain(v, clamp(-Math.floor(Math.log10(step)), 0, 8)),
+        exact: price,
+        tags: b => [{ value: this.bars[b].c, color: this.bars[b].c >= this.bars[b].o ? "--up" : "--down" }],
+      },
+      { weight: 3.2, ...lines(returns), tags: b => returns().filter(s => s.values[b] !== null).map(s => ({ value: s.values[b], color: s.stroke })) },
+      { weight: 2.2, ...lines(() => shown("drops")) },
+    ];
+    this.stack = new Stack(this.panes, {
+      label: "Price, return and drawdown over time. Use the arrow keys to read values, plus and minus to zoom, Escape to see everything. The tables below have the numbers.",
+      onHover: () => this.legends(), onRange: () => this.toolbar(),
+    });
+    this.quote = h("section", { class: "quote" });
+    this.notes = h("section", { class: "notes" });
+    this.tools = h("div", { class: "tools", role: "group", "aria-label": "Visible period" });
+    this.side = h("section", { class: "side", "aria-label": "Strategies" });
+    this.tabs = h("div", { class: "tabs", role: "tablist" });
+    this.table = h("div");
+    this.el = h("div", { class: "run" }, this.quote, this.notes,
+      h("section", { class: "charts", "aria-label": "Charts" }, this.tools, this.stack.el), this.side,
+      h("section", { class: "book" }, this.tabs, this.table));
+  }
+
+  // load shows a report. A running session calls it again with newer data, which
+  // keeps the zoom, the selection and everything else the user has set.
+  load(r) {
+    this.r = r;
+    this.bars = r.bars ?? [];
+    this.started = this.bars.length > r.lead;
+    const lead = Array(Math.min(r.lead, this.bars.length)).fill(null), base = this.started ? this.bars[r.lead].o : 1;
+    this.market = { stroke: "--ink-2", dash: true, values: this.bars.map((b, i) => i < r.lead ? null : b.c / base - 1) };
+    this.list = r.strategies.map((s, i) => {
+      const at = (s.trades ?? []).map(t => ({ ...t, i: indexOf(this.bars, t.t) }));
+      return {
+        ...s, i, at, stroke: `--s${i + 1}`, ...holding(at, s.cash, this.bars.length - 1),
+        returns: [...lead, ...(s.equity ?? []).map(e => e / s.cash - 1)], drops: [...lead, ...(s.drawdown ?? [])],
+      };
+    });
+    // Start with the first strategy that isn't just the benchmark.
+    this.pick ??= Math.max(0, this.list.findIndex(s => s.strategy !== "buy-and-hold"));
+    document.title = `${r.pair} · ${r.name}`;
+    this.stack.setData(this.bars.map(b => b.t), r.barSeconds);
+    this.update();
+
+    clearTimeout(this.timer);
+    if (r.running) this.timer = setTimeout(() => this.refresh(), 5000);
+  }
+  async refresh() {
+    let r = this.r;
+    try { r = await api("/api/runs/" + encodeURIComponent(this.id)); } catch (err) { console.error(err); }
+    if (current === this) this.load(r);
+  }
+  update() {
+    this.header();
+    this.legends();
+    this.toolbar();
+    this.sidebar();
+    this.book();
+    this.stack.draw();
+  }
+
+  header() {
+    const { r, bars } = this, last = bars.at(-1), modes = r.kind === "session";
+    const fact = (name, value, cls) => h("div", {}, h("dt", {}, name), h("dd", { class: cls }, value));
+    const period = bars.slice(r.lead), status = state(r);
+    fill(this.quote,
+      h("div", {},
+        h("h1", {}, r.pair, h("span", { class: "tag" }, r.interval), modes && (this.list.some(s => s.mode === "live") ? live() : h("span", { class: "tag" }, "Paper")), r.synthetic && synthetic()),
+        h("p", { class: "sub" }, r.name, r.description && ` · ${r.description}`, r.suite && [" · ", h("a", { href: "#/suite/" + r.suite }, "all datasets")])),
+      last && h("span", { class: "last " + tone(r.market) }, price(last.c)),
+      h("dl", {},
+        this.started && [
+          fact(modes ? "Since start" : "Market", signed(r.market, 2), tone(r.market)),
+          fact("High", price(Math.max(...period.map(b => b.h)))),
+          fact("Low", price(Math.min(...period.map(b => b.l)))),
+          fact("Period", `${moment(r.from, r.barSeconds)} – ${moment(r.to, r.barSeconds)}`),
+          fact("Candles", number(r.barCount, 0)),
+        ],
+        fact("Fee", percent(r.fee, 2)),
+        !modes && fact("Slippage", percent(r.slippage, 2)),
+        modes && fact("Status", [status[0].toUpperCase() + status.slice(1), r.running && ` · ${new Date(r.updatedAt).toLocaleTimeString("en-GB")}`], stale(r) && "warn")));
+    fill(this.notes,
+      stale(r) && h("p", { class: "warn" }, "This session has stopped updating. Check the terminal it runs in."),
+      modes && (!r.running || stale(r)) && command(this.setups.find(s => s.id === r.id)?.command, "Continue this session in a terminal:"),
+      !this.started && h("p", {}, `Waiting for the first ${r.interval} candle to close. The chart shows the time before the start.`));
+  }
+
+  // legends show the values at the crosshair, or the newest ones.
+  legends() {
+    const { bars } = this, i = this.stack.hover ?? bars.length - 1, b = bars[i];
+    if (!b) return;
+    const value = (name, v, cls) => h("span", {}, name, h("i", { class: cls }, v));
+    const s = this.list[this.pick], dir = b.c >= b.o ? "pos" : "neg";
+    const trades = this.stack.hover === null ? [] : s?.at.filter(t => t.i === i).slice(0, 2) ?? [];
+    fill(this.panes[0].legend, h("b", {}, "Price"),
+      value("O", price(b.o), dir), value("H", price(b.h), dir), value("L", price(b.l), dir), value("C", price(b.c), dir), value("Vol", compact(b.v)),
+      s && h("span", {}, h("span", { class: "key", style: { background: color(s.i) } }), `▲ buys and ▼ sells of ${s.label}`),
+      trades.map(t => h("span", {}, h("i", {}, `${t.side === "Buy" ? "▲ Bought" : "▼ Sold"} at ${price(t.price)}`), t.reason)));
+    const each = (field, show) => this.list.filter(x => !this.hidden.has(x.i)).map(x => h("span", {}, h("span", { class: "key", style: { background: color(x.i) } }), x.label, h("i", {}, show(x[field][i]))));
+    fill(this.panes[1].legend, h("b", {}, "Return"), each("returns", v => signed(v)),
+      !this.hidden.has("market") && h("span", {}, h("span", { class: "key dash" }), "Market", h("i", {}, signed(this.market.values[i]))));
+    fill(this.panes[2].legend, h("b", {}, "Drawdown"), s && !this.hidden.has(s.i) && h("span", {}, s.label, h("i", {}, percent(s.drops[i]))));
+  }
+
+  toolbar() {
+    const { stack, r } = this, n = this.bars.length, [a, b] = stack.range;
+    if (!n) return;
+    const days = n * r.barSeconds / 86400, all = a <= 0 && b >= n;
+    const button = (name, on, click) => h("button", { type: "button", "aria-pressed": String(on), onclick: click }, name);
+    fill(this.tools,
+      ranges.filter(([, d]) => d < days * 0.95 && d * 86400 / r.barSeconds >= 8).map(([name, d]) => {
+        const bars = d * 86400 / r.barSeconds, room = stack.margin(bars);
+        return button(name, !all && b >= n && Math.abs(b - a - bars - room) < 1, () => stack.setRange(n - bars, n + room));
+      }),
+      button("All", all, () => stack.showAll()),
+      h("span", { class: "sub" }, "Scroll to zoom, drag to move, double-click to reset. Times in UTC."));
+  }
+
+  row(s, cells, name = s.label) {
+    const key = s.i ?? "market";
+    return h("tr", { class: (s.i === undefined ? "" : "pick") + (this.hidden.has(key) ? " off" : ""), "aria-selected": s.i !== undefined && String(this.pick === s.i), onclick: s.i !== undefined && (() => { this.pick = s.i; this.all = false; this.update(); }) },
+      h("td", {}, h("div", { class: "name" },
+        h("input", { type: "checkbox", checked: !this.hidden.has(key), "aria-label": "Show " + name, onclick: e => e.stopPropagation(), onchange: e => { this.hidden[e.target.checked ? "delete" : "add"](key); this.update(); } }),
+        s.i === undefined ? h("span", { class: "key dash" }) : h("span", { class: "key", style: { background: color(s.i) } }),
+        s.i === undefined ? name : h("button", { type: "button", title: describe(s) }, name), s.mode === "live" && live())),
+      cells);
+  }
+  sidebar() {
+    const { r, list } = this, s = list[this.pick], q = quote(r), cell = (v, text) => h("td", { class: tone(v) }, text);
+    const top = this.side.scrollTop;
+    const facts = s && [
+      ["Equity", `${plain(s.metrics.finalEquity)} ${q}`],
+      ["Started with", `${plain(s.cash)} ${q}`],
+      ["Position", s.position > 0 ? `${plain(s.position, 6)} ${r.pair.split("-")[0]}` : "None"],
+      ...columns.map(c => { const v = c.get(s, r); return [c.name, c.show(v), c.tone && tone(v), c.title]; }),
+    ];
+    fill(this.side,
+      h("h2", {}, "Strategies"),
+      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Return"), h("th", {}, "vs market"))),
+        h("tbody", {}, list.map(x => { const v = x.metrics.return; return this.row(x, [cell(v, signed(v)), cell(v - r.market, points(v - r.market))]); }),
+          this.row({}, [cell(r.market, signed(r.market)), h("td")], "Market, no costs"))),
+      s && [h("h2", {}, s.label), s.status && h("p", { class: s.halted ? "neg" : "warn" }, s.status),
+        h("dl", { class: "stats" }, facts.flatMap(([name, v, cls, title]) => [h("dt", { title }, name), h("dd", { class: cls }, v)]),
+          Object.entries(s.params ?? {}).flatMap(([k, v]) => [h("dt", {}, k.replaceAll("_", " ")), h("dd", {}, String(v))]))]);
+    this.side.scrollTop = top;
+  }
+
+  book() {
+    const s = this.list[this.pick], tab = (id, name) => h("button", { type: "button", role: "tab", "aria-selected": String(this.tab === id), onclick: () => { this.tab = id; this.book(); } }, name);
+    fill(this.tabs, tab("trades", s ? `Trades of ${s.label} (${number(s.at.length, 0)})` : "Trades"), tab("compare", "Compare all"));
+    const { scrollTop, scrollLeft } = this.table;
+    fill(this.table, this.tab === "trades" ? this.trades(s) : this.compare());
+    Object.assign(this.table, { scrollTop, scrollLeft });
+  }
+  trades(s) {
+    if (!s?.at.length) return h("p", { class: "empty" }, "No trades yet.");
+    const rows = [...s.at].reverse(), shown = this.all ? rows : rows.slice(0, 200), q = quote(this.r);
+    return [
+      h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Time"), h("th", { class: "left" }, "Side"), ["Price", "Quantity", `Amount, ${q}`, `Fee, ${q}`, `Profit, ${q}`].map(t => h("th", {}, t)), h("th", { class: "left" }, "Reason"))),
+        h("tbody", {}, shown.map(t => h("tr", { class: "pick", title: "Show on the chart", onclick: () => this.stack.center(t.i) },
+          h("td", {}, minute(t.t)), h("td", { class: "left" }, t.side === "Buy" ? "▲ Buy" : "▼ Sell"), h("td", {}, price(t.price)), h("td", {}, plain(t.qty, 6)), h("td", {}, plain(t.amount)), h("td", {}, plain(t.fee)),
+          h("td", { class: t.side === "Sell" && tone(t.pnl) }, t.side === "Sell" ? plain(t.pnl) : "–"), h("td", { class: "left" }, t.reason))))),
+      rows.length > shown.length && h("p", { class: "empty" }, h("button", { type: "button", onclick: () => { this.all = true; this.book(); } }, `Show all ${number(rows.length, 0)} trades`)),
+    ];
+  }
+  compare() {
+    const { r, sort } = this, rows = [...this.list];
+    if (sort) {
+      const { get } = columns[sort.col];
+      rows.sort((a, b) => ((get(b, r) ?? -Infinity) - (get(a, r) ?? -Infinity)) * sort.dir || a.i - b.i);
+    }
+    return h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Strategy"), columns.map((c, i) => {
+        const on = sort?.col === i;
+        return h("th", { title: c.title, "aria-sort": on && (sort.dir > 0 ? "descending" : "ascending") },
+          h("button", { type: "button", onclick: () => { this.sort = { col: i, dir: on ? -sort.dir : 1 }; this.book(); } }, c.name + (on ? (sort.dir > 0 ? " ↓" : " ↑") : "")));
+      }))),
+      h("tbody", {}, rows.map(s => this.row(s, columns.map(c => { const v = c.get(s, r); return h("td", { class: c.tone && tone(v) }, c.show(v)); })))));
+  }
+}
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// indexOf finds the candle a time belongs to.
+function indexOf(bars, t) {
+  let lo = 0, hi = bars.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (bars[mid].t <= t) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+// holding returns the stretches in which something was held, and what is left.
+function holding(trades, cash, last) {
+  const held = [];
+  let position = 0, since = null;
+  for (const t of trades) {
+    position += t.side === "Buy" ? t.qty : -t.qty;
+    const open = position * t.price > 1e-3 * cash; // ignore rounding leftovers
+    if (!open) position = 0;
+    if (open && since === null) since = t.i;
+    if (!open && since !== null) { held.push([since, t.i]); since = null; }
+  }
+  if (since !== null) held.push([since, last]);
+  return { held, position };
+}

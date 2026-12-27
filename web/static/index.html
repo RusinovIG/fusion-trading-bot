@@ -1,23 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Strategy comparison</title>
+<title>Fusion trading bot</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<aside>
-  <a class="brand" href="#/">Fusion trading bot</a>
-  <div class="actions">
-    <a class="button" href="#/new">New backtest</a>
-    <a class="button" href="#/session">New session</a>
-  </div>
-  <nav id="nav" aria-label="Runs"></nav>
-</aside>
+<header id="top">
+  <a class="brand" href="#/"><img src="icon.svg" alt="" width="16" height="16">Fusion trading bot</a>
+  <span class="space"></span>
+  <a class="button" href="#/new">New backtest</a>
+  <a class="button" href="#/session">New session</a>
+  <button type="button" id="theme"></button>
+</header>
+<nav id="nav" aria-label="Runs"></nav>
 <main id="main" tabindex="-1"></main>
-<div id="tip" role="status" hidden></div>
 </body>
 </html>
