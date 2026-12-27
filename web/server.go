@@ -1,5 +1,6 @@
-// Package web serves the dashboard. It reads reports and runs backtests. It has
-// no access to API keys and cannot trade.
+// Package web serves the dashboard. It reads reports, runs backtests and sets up
+// paper sessions, which the user starts in a terminal. It has no access to API
+// keys and cannot trade.
 package web
 
 import (
@@ -29,6 +30,9 @@ type Server struct {
 	Store   market.Store
 	Reports engine.Reports
 	Log     *slog.Logger
+
+	Configs string                   // folder for new session configs
+	Command func(path string) string // shell command that starts a session
 
 	busy sync.Mutex
 }
@@ -71,6 +75,10 @@ func (s *Server) Handler() http.Handler {
 		s.reply(w)(strategy.Definitions(), nil)
 	})
 	mux.HandleFunc("POST /api/backtests", s.backtest)
+	mux.HandleFunc("GET /api/sessions", func(w http.ResponseWriter, _ *http.Request) {
+		s.reply(w)(s.setups())
+	})
+	mux.HandleFunc("POST /api/sessions", s.newSession)
 	return guard(mux)
 }
 
@@ -94,16 +102,24 @@ func guard(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) backtest(w http.ResponseWriter, r *http.Request) {
+// decode reads a JSON body into v and reports whether that worked.
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != "application/json" {
 		fail(w, http.StatusUnsupportedMediaType, errors.New("expected JSON"))
-		return
+		return false
 	}
-	suite := engine.DefaultSuite()
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&suite); err != nil {
+	if err := d.Decode(v); err != nil {
 		fail(w, http.StatusBadRequest, err)
+		return false
+	}
+	return true
+}
+
+func (s *Server) backtest(w http.ResponseWriter, r *http.Request) {
+	suite := engine.DefaultSuite()
+	if !decode(w, r, &suite) {
 		return
 	}
 	if !s.busy.TryLock() {

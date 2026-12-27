@@ -49,14 +49,20 @@ const live = () => h("span", { class: "tag live" }, "Live · real money");
 
 /* Sidebar */
 
+let setups = [];
+
 async function sidebar() {
-  const runs = await api("/api/runs");
+  const [runs, configs] = await Promise.all([api("/api/runs"), api("/api/sessions")]);
+  setups = configs;
+  const waiting = setups.filter(s => !runs.some(r => r.id === s.id));
   const here = location.hash;
   const item = (href, name, detail) => h("a", { href, "aria-current": here === href && "page" }, name, h("small", {}, detail));
   const sessions = runs.filter(r => r.kind === "session");
   const suites = Object.values(Object.groupBy(runs.filter(r => r.kind === "backtest"), r => r.suite || r.id));
   nav.replaceChildren(
-    ...sessions.length ? [h("h2", {}, "Sessions")] : [],
+    h("h2", {}, "Sessions"),
+    ...sessions.length || waiting.length ? [] : [h("p", { class: "sub" }, "Compare strategies on live prices with a new session.")],
+    ...waiting.map(s => item("#/start/" + s.id, s.name, `${s.pair} ${s.interval} · not started`)),
     ...sessions.map(r => item("#/run/" + r.id, r.name,
       `${r.pair} ${r.interval} · ${stale(r) ? "not responding" : r.running ? "running" : "stopped"}${r.strategies.some(s => s.mode === "live") ? " · live" : ""}`)),
     ...suites.length ? [h("h2", {}, "Backtests")] : [],
@@ -158,6 +164,7 @@ async function showRun(id, refresh) {
       : `Fee ${percent(r.fee, 2)} and slippage ${percent(r.slippage, 2)} per trade · times in UTC`,
       r.suite && !modes ? [" · ", h("a", { href: "#/suite/" + r.suite }, "All datasets of this run")] : ""),
     stale(r) && h("p", { class: "note" }, "This session has stopped updating. Check the terminal it runs in."),
+    modes && (!r.running || stale(r)) && command(setups.find(s => s.id === r.id)?.command, "Continue this session in a terminal:"),
     !started && h("p", { class: "note" }, `Waiting for the first ${r.interval} candle to close. The charts show the time before the start.`),
     h("section", { class: "card" }, h("header", {}, h("h2", {}, "Strategies"), h("span", { class: "sub" }, `Whole period. The market moved ${signed(r.market)}.`)), table),
     ranges,
@@ -177,7 +184,6 @@ async function showRun(id, refresh) {
     const y = scrollY;
     await showRun(id, true).catch(console.error);
     scrollTo(0, y);
-    sidebar().catch(console.error);
   }, 5000);
 }
 let timer;
@@ -294,27 +300,15 @@ async function showSuite(id, runs) {
     h("p", { class: "sub", style: { marginTop: "12px" } }, "A strategy that only does well on one dataset has probably been fitted to it."));
 }
 
-/* New backtest */
+/* Forms */
 
-async function showForm() {
-  const [datasets, defs] = await Promise.all([api("/api/datasets"), api("/api/strategies")]);
-  document.title = "New backtest";
-  if (!datasets.length) {
-    fill(main, h("h1", {}, "New backtest"), h("p", {}, "There are no candles stored yet. Generate demo data, or download real candles with your Fusion API key:"),
-      h("pre", {}, "fusionbot demo\nfusionbot fetch --pair BTC-EUR --interval 1d --since 2022-01-01"));
-    return;
-  }
-  const field = (label, props) => { const input = h("input", props); return { input, el: h("label", { class: "field", title: props.title }, label, input) }; };
-  const f = {
-    name: field("Name", { value: "My comparison", required: true, maxlength: "80" }),
-    from: field("From", { type: "date" }), to: field("To", { type: "date" }),
-    cash: field("Starting cash", { type: "number", min: "1", step: "any", value: "10000", required: true }),
-    fee: field("Fee, %", { type: "number", min: "0", max: "9", step: "any", value: "0.25", required: true }),
-    slip: field("Slippage, %", { type: "number", min: "0", max: "9", step: "any", value: "0.05", required: true, title: "How much worse than the candle's open each order fills" }),
-  };
-  const checks = datasets.map(d => ({ d, input: h("input", { type: "checkbox" }) }));
-  checks[0].input.checked = true;
+const field = (label, props) => {
+  const input = h("input", props);
+  return { input, el: h("label", { class: "field", title: props.title }, label, input) };
+};
 
+// strategyPicker is the list of strategies with their parameters.
+function strategyPicker(defs, names) {
   const chosen = h("div");
   const add = name => {
     const params = h("div", { class: "grid" }), text = h("p", { class: "sub" });
@@ -333,8 +327,34 @@ async function showForm() {
   };
   const more = h("button", { type: "button", onclick: () => add("sma-cross") }, "Add strategy");
   const count = () => { more.disabled = chosen.children.length >= 8; };
-  ["buy-and-hold", "sma-cross", "rsi-reversion"].forEach(add);
+  names.forEach(add);
+  return {
+    el: h("section", { class: "card" }, h("header", {}, h("h2", {}, "Strategies"), h("span", { class: "sub" }, "Up to 8. Add the same one twice to compare settings.")), chosen, more),
+    read: () => [...chosen.children].map(r => r.read()),
+  };
+}
 
+/* New backtest */
+
+async function showForm() {
+  const [datasets, defs] = await Promise.all([api("/api/datasets"), api("/api/strategies")]);
+  document.title = "New backtest";
+  if (!datasets.length) {
+    fill(main, h("h1", {}, "New backtest"), h("p", {}, "There are no candles stored yet. Generate demo data, or download real candles with your Fusion API key:"),
+      h("pre", {}, "fusionbot demo\nfusionbot fetch --pair BTC-EUR --interval 1d --since 2022-01-01"));
+    return;
+  }
+  const f = {
+    name: field("Name", { value: "My comparison", required: true, maxlength: "80" }),
+    from: field("From", { type: "date" }), to: field("To", { type: "date" }),
+    cash: field("Starting cash", { type: "number", min: "1", step: "any", value: "10000", required: true }),
+    fee: field("Fee, %", { type: "number", min: "0", max: "9", step: "any", value: "0.25", required: true }),
+    slip: field("Slippage, %", { type: "number", min: "0", max: "9", step: "any", value: "0.05", required: true, title: "How much worse than the candle's open each order fills" }),
+  };
+  const checks = datasets.map(d => ({ d, input: h("input", { type: "checkbox" }) }));
+  checks[0].input.checked = true;
+
+  const picker = strategyPicker(defs, ["buy-and-hold", "sma-cross", "rsi-reversion"]);
   const error = h("p", { class: "error", role: "alert" }), submit = h("button", { class: "primary" }, "Run backtest");
   fill(main, h("h1", {}, "New backtest"), h("p", { class: "sub" }, "Every strategy starts with the same cash and trades the same candles."),
     h("form", {
@@ -348,7 +368,7 @@ async function showForm() {
           const res = await api("/api/backtests", {
             name: f.name.input.value, cash: Number(f.cash.input.value), fee: Number(f.fee.input.value) / 100, slippage: Number(f.slip.input.value) / 100,
             datasets: checks.filter(c => c.input.checked).map(c => ({ pair: c.d.pair, interval: c.d.interval, ...range })),
-            strategies: [...chosen.children].map(r => r.read()),
+            strategies: picker.read(),
           });
           location.hash = res.ids.length > 1 ? "#/suite/" + res.suite : "#/run/" + res.ids[0];
         } catch (err) {
@@ -362,9 +382,80 @@ async function showForm() {
       h("section", { class: "card" }, h("header", {}, h("h2", {}, "Data")),
         checks.map(({ d, input }) => h("label", { class: "check" }, input, h("span", {}, `${d.pair} ${d.interval}`, d.synthetic && synthetic(), " ", h("span", { class: "sub" }, `${day(d.from)} to ${day(d.to)}, ${number(d.bars, 0)} candles`)))),
         h("div", { class: "grid", style: { marginTop: "10px" } }, f.from.el, f.to.el)),
-      h("section", { class: "card" }, h("header", {}, h("h2", {}, "Strategies"), h("span", { class: "sub" }, "Up to 8. Add the same one twice to compare settings.")), chosen, more),
+      picker.el,
       h("section", { class: "card" }, h("header", {}, h("h2", {}, "Settings")), h("div", { class: "grid" }, f.name.el, f.cash.el, f.fee.el, f.slip.el)),
       h("div", { class: "bar" }, submit), error));
+}
+
+/* New session */
+
+const intervals = ["1m", "5m", "10m", "15m", "30m", "1h", "4h", "1d"];
+
+async function showSessionForm() {
+  const [datasets, defs] = await Promise.all([api("/api/datasets"), api("/api/strategies")]);
+  document.title = "New session";
+  const pairs = [...new Set(["BTC-EUR", "ETH-EUR", "SOL-EUR", ...datasets.filter(d => !d.synthetic).map(d => d.pair)])];
+  const f = {
+    name: field("Name", { required: true, maxlength: "50", value: "Paper " + new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" }) }),
+    pair: field("Pair", { required: true, value: "BTC-EUR", list: "pairs", pattern: "[A-Za-z0-9]{1,10}-[A-Za-z0-9]{1,10}", title: "For example BTC-EUR" }),
+    cash: field("Starting cash per strategy", { type: "number", min: "1", step: "any", value: "1000", required: true }),
+  };
+  const interval = h("select", {}, intervals.map(i => h("option", { value: i, selected: i === "5m" }, i)));
+  const picker = strategyPicker(defs, ["buy-and-hold", "sma-cross", "rsi-reversion", "breakout"]);
+  const error = h("p", { class: "error", role: "alert" }), submit = h("button", { class: "primary" }, "Create session");
+  fill(main, h("h1", {}, "New session"),
+    h("p", { class: "sub" }, "Strategies run side by side on live prices. Orders are simulated from the live order book, so no money is at risk."),
+    h("form", {
+      onsubmit: async e => {
+        e.preventDefault();
+        error.textContent = "";
+        submit.disabled = true;
+        try {
+          const s = await api("/api/sessions", {
+            name: f.name.input.value, pair: f.pair.input.value.toUpperCase(), interval: interval.value,
+            cash: Number(f.cash.input.value), strategies: picker.read(),
+          });
+          location.hash = "#/start/" + s.id;
+        } catch (err) {
+          error.textContent = err.message;
+        } finally {
+          submit.disabled = false;
+        }
+      },
+    },
+      h("section", { class: "card" }, h("header", {}, h("h2", {}, "Market")), h("datalist", { id: "pairs" }, pairs.map(p => h("option", { value: p }))),
+        h("div", { class: "grid" }, f.name.el, f.pair.el, h("label", { class: "field" }, "Candle size", interval), f.cash.el),
+        h("p", { class: "sub", style: { marginTop: "10px" } }, "Strategies decide once per candle. On short candles they trade more often and pay more fees.")),
+      picker.el, h("div", { class: "bar" }, submit), error));
+}
+
+// command shows a shell command with a button to copy it.
+function command(text, label) {
+  if (!text) return null;
+  const copy = h("button", { type: "button", onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = "Copied";
+    } catch {
+      copy.textContent = "Select and copy the text";
+    }
+    setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+  } }, "Copy");
+  return h("div", { class: "command" }, h("p", {}, label), h("div", {}, h("pre", {}, text), copy));
+}
+
+// showStart explains how to start a session, and opens it once it runs.
+async function showStart(id, runs) {
+  if (runs.some(r => r.id === id)) { location.replace("#/run/" + id); return; }
+  const s = setups.find(x => x.id === id);
+  if (!s) throw new Error("not found");
+  document.title = s.name;
+  fill(main, h("h1", {}, s.name), h("p", { class: "sub" }, `${s.pair}, ${s.interval} candles · paper · not started`),
+    h("section", { class: "card" }, h("header", {}, h("h2", {}, "Start it in a terminal"), h("span", { class: "sub" }, "Open one in the folder the dashboard was started from")),
+      h("p", {}, "You need a Fusion API key. Create one on the Fusion tab of ", h("a", { href: "https://app.bitpanda.com/my-account/apikey", target: "_blank", rel: "noreferrer" }, "your Bitpanda account"), ". The Read scope is enough. The dashboard never sees the key."),
+      command("read -rs FUSION_API_KEY && export FUSION_API_KEY", "1. Paste the key and press Enter. Nothing is shown while you paste."),
+      command(s.command, "2. Start the session. It runs until you press Ctrl+C or close the terminal.")),
+    h("p", { class: "sub", role: "status", style: { marginTop: "12px" } }, "Waiting for the session. This page opens it as soon as it runs."));
 }
 
 /* Routing */
@@ -377,6 +468,8 @@ async function route() {
     const runs = await sidebar();
     if (page === "run") await showRun(id);
     else if (page === "suite") await showSuite(id, runs);
+    else if (page === "session") await showSessionForm();
+    else if (page === "start") await showStart(id, runs);
     else if (page === "new" || !runs.length) await showForm();
     else {
       const first = runs.find(r => r.running) ?? runs[0];
@@ -391,3 +484,11 @@ async function route() {
 }
 addEventListener("hashchange", route);
 route();
+
+// Sessions start and stop in the terminal, so keep the list current.
+setInterval(async () => {
+  if (document.hidden) return;
+  const runs = await sidebar().catch(() => []);
+  const [, page, id] = location.hash.split("/");
+  if (page === "start" && runs.some(r => r.id === id)) location.replace("#/run/" + id);
+}, 5000);

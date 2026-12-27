@@ -47,6 +47,7 @@ const (
 type app struct {
 	flags                *flag.FlagSet
 	data, runs, stateDir string
+	configs              string
 	log                  *slog.Logger
 }
 
@@ -74,6 +75,7 @@ func main() {
 	a.flags.StringVar(&a.data, "data", "data", "folder for candles")
 	a.flags.StringVar(&a.runs, "runs", "runs", "folder for results")
 	a.flags.StringVar(&a.stateDir, "state", "state", "folder for session state")
+	a.flags.StringVar(&a.configs, "configs", "configs/local", "folder for sessions set up in the dashboard")
 	if err := run(ctx, a, os.Args[2:]); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		stop()
@@ -240,7 +242,9 @@ func (a *app) dashboard(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
-	srv := web.New(addr, (&web.Server{Store: a.store(), Reports: a.reports(), Log: a.log}).Handler())
+	srv := web.New(addr, (&web.Server{
+		Store: a.store(), Reports: a.reports(), Log: a.log, Configs: a.configs, Command: a.sessionCommand,
+	}).Handler())
 	go func() {
 		<-ctx.Done()
 		short, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -252,6 +256,31 @@ func (a *app) dashboard(ctx context.Context, addr string) error {
 		return err
 	}
 	return nil
+}
+
+// sessionCommand is what to type to start a session whose results this
+// dashboard shows.
+func (a *app) sessionCommand(path string) string {
+	args := []string{os.Args[0], "session", "--config", path, "--addr", ""}
+	for _, name := range []string{"runs", "state"} {
+		if f := a.flags.Lookup(name); f.Value.String() != f.DefValue {
+			args = append(args, "--"+name, f.Value.String())
+		}
+	}
+	for i, s := range args {
+		args[i] = shellQuote(s)
+	}
+	return strings.Join(args, " ")
+}
+
+func shellQuote(s string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./", r)
+	}
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !plain(r) }) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func runSession(ctx context.Context, a *app, args []string) error {

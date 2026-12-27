@@ -42,7 +42,9 @@ aside {
 button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 button.primary:hover { opacity: .88; }
 button:disabled { opacity: .5; cursor: default; }
-aside .button { display: block; text-align: center; margin: 0 4px 12px; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 4px; }
+.actions .button { text-align: center; padding: 6px 4px; }
+nav > p { margin: 0 8px; font-size: 13px; }
 nav h2 { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 16px 8px 4px; }
 nav a { display: block; padding: 6px 8px; border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
 nav a:hover { background: var(--hover); }
@@ -117,3 +119,7 @@ pre { background: var(--hover); border-radius: 6px; padding: 10px 12px; overflow
   aside { position: static; height: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
   main { padding: 18px 14px 48px; }
 }
+.command p { margin: 12px 0 0; }
+.command > div { display: flex; gap: 8px; align-items: flex-start; }
+.command pre { flex: 1; min-width: 0; margin: 6px 0 0; user-select: all; }
+.command button { margin-top: 6px; }
