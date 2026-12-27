@@ -3,7 +3,10 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,12 +30,14 @@ type exchange struct {
 	bal     map[string]string
 	fillPct string
 
-	createErr error // returned by CreateOrder
-	placeIt   bool  // the order exists in spite of createErr
+	late      map[int64]bool // candles the API doesn't return yet
+	createErr error          // returned by CreateOrder
+	placeIt   bool           // the order exists in spite of createErr
 }
 
 func newExchange() *exchange {
-	return &exchange{now: time.Now().Truncate(time.Minute).Add(5 * time.Second), price: 100, fillPct: "1",
+	// Tests move the clock forward by up to ten minutes.
+	return &exchange{now: time.Now().Add(-10 * time.Minute).Truncate(time.Minute).Add(5 * time.Second), price: 100, fillPct: "1",
 		bal: map[string]string{"EUR": "10000", "BTC": "10"}}
 }
 
@@ -42,7 +47,9 @@ func (e *exchange) Candles(_ context.Context, _, _ string, to time.Time, limit i
 	}
 	var out []market.Candle
 	for t := to.Truncate(time.Minute).Unix(); len(out) < min(limit, 300); t -= 60 {
-		out = append([]market.Candle{{Time: t, Open: e.price, High: e.price, Low: e.price, Close: e.price, Volume: 1}}, out...)
+		if !e.late[t] {
+			out = append([]market.Candle{{Time: t, Open: e.price, High: e.price, Low: e.price, Close: e.price, Volume: 1}}, out...)
+		}
 	}
 	return out, nil
 }
@@ -120,6 +127,7 @@ func (e env) open() *Session {
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	s.clock = func() time.Time { return e.ex.now }
 	if s.live != nil {
 		s.live.step, s.live.wait = time.Millisecond, 20*time.Millisecond
 	}
@@ -280,6 +288,68 @@ func TestLiveChecks(t *testing.T) {
 	c.Strategies = append(c.Strategies, Entry{Spec: engine.Spec{Strategy: "dca"}, Mode: "live"})
 	if c.Validate() == nil {
 		t.Error("accepted two live strategies")
+	}
+}
+
+func TestLateCandles(t *testing.T) {
+	check := func(t *testing.T, s *Session, bars int) {
+		t.Helper()
+		m := s.st.Strategies[0]
+		if len(s.st.Bars) != bars || len(m.Equity) != bars || m.Held != bars-1 { // bought at the first close
+			t.Fatalf("%d candles, %d equity points, held for %d, want %d", len(s.st.Bars), len(m.Equity), m.Held, bars)
+		}
+		all := append(slices.Clone(s.st.Lead), s.st.Bars...)
+		for _, cs := range [][]market.Candle{all, s.history} {
+			for i := 1; i < len(cs); i++ {
+				if cs[i].Time-cs[i-1].Time != 60 {
+					t.Fatalf("hole before candle %d of %d", i, len(cs))
+				}
+			}
+		}
+		for i, e := range m.Equity[1:] {
+			if math.Abs(e-m.Equity[1]) > 1e-6 {
+				t.Fatalf("equity %d is %v, want %v", i+1, e, m.Equity[1])
+			}
+		}
+	}
+	closing := func(ex *exchange) int64 { return ex.now.Truncate(time.Minute).Unix() } // closes next
+
+	t.Run("waits for them", func(t *testing.T) {
+		e := newEnv(t, false)
+		s := e.started()
+		e.next(s)
+		e.next(s)
+		e.ex.late = map[int64]bool{closing(e.ex): true}
+		e.next(s) // nothing new yet
+		e.next(s) // a newer one is there, the one before is not
+		if n := len(s.st.Bars); n != 2 {
+			t.Fatalf("went on with a hole: %d candles", n)
+		}
+		e.ex.late = nil
+		e.next(s)
+		check(t, s, 5)
+	})
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fills them in later, restart %v", restart), func(t *testing.T) {
+			e := newEnv(t, false)
+			s := e.started()
+			e.next(s)
+			e.next(s)
+			e.ex.late = map[int64]bool{closing(e.ex): true}
+			for range 5 {
+				e.next(s)
+			}
+			if n := len(s.st.Bars); n < 4 {
+				t.Fatalf("still waiting after 5 minutes: %d candles", n)
+			}
+			e.ex.late = nil
+			if restart {
+				s = e.started()
+			} else {
+				e.next(s)
+			}
+			check(t, s, len(s.st.Bars))
+		})
 	}
 }
 

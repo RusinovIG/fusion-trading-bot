@@ -37,6 +37,7 @@ type Session struct {
 	reports engine.Reports
 	path    string
 	log     *slog.Logger
+	clock   func() time.Time
 
 	meta    market.Meta
 	fee     decimal.Decimal
@@ -44,6 +45,7 @@ type Session struct {
 	inst    []engine.Instance
 	history []market.Candle // closed candles, warmup first
 	forming *market.Candle  // the candle in progress
+	waiting time.Time       // since when candles are missing
 	st      state
 }
 
@@ -76,7 +78,7 @@ func New(cfg Config, api API, trader Trader, stateDir string, reports engine.Rep
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	s := &Session{cfg: cfg, api: api, reports: reports, log: log, path: filepath.Join(stateDir, engine.Slug(cfg.Name)+".json")}
+	s := &Session{cfg: cfg, api: api, reports: reports, log: log, clock: time.Now, path: filepath.Join(stateDir, engine.Slug(cfg.Name)+".json")}
 	s.step, _ = market.Duration(cfg.Interval)
 	var err error
 	if s.inst, err = engine.BuildAll(cfg.specs()); err != nil {
@@ -111,7 +113,7 @@ func (s *Session) Run(ctx context.Context) error {
 	}()
 	s.log.Info("session started", "pair", s.cfg.Pair, "interval", s.cfg.Interval, "strategies", len(s.inst), "fee", s.fee)
 	for {
-		if err := s.tick(ctx, time.Now()); err != nil {
+		if err := s.tick(ctx, s.clock()); err != nil {
 			if errors.Is(err, errState) {
 				return err
 			}
@@ -163,15 +165,18 @@ func (s *Session) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	warmup := contextBars
+	now, warmup := s.clock(), contextBars
 	for _, i := range s.inst {
 		warmup = max(warmup, i.Impl.Warmup())
 	}
-	since := time.Now().Add(-time.Duration(warmup+2) * s.step)
+	since := now.Add(-time.Duration(warmup+20) * s.step) // a few more, in case some are missing
 	if last := time.Unix(s.lastBar(), 0); !fresh && last.Before(since) {
 		since = last // leave no hole after a long break
 	}
-	cs, err := market.FetchBack(ctx, s.api, s.cfg.Pair, s.cfg.Interval, since, time.Now(), nil)
+	if from, ok := s.hole(now); !fresh && ok && time.Unix(from, 0).Before(since) {
+		since = time.Unix(from, 0)
+	}
+	cs, err := s.closed(ctx, since, now)
 	if err != nil {
 		return err
 	}
@@ -182,6 +187,7 @@ func (s *Session) start(ctx context.Context) error {
 	if fresh {
 		s.st.Lead = slices.Clone(cs[len(cs)-contextBars:])
 	} else {
+		s.fill(cs)
 		s.catchUp(cs)
 	}
 	if s.live != nil {
@@ -191,6 +197,15 @@ func (s *Session) start(ctx context.Context) error {
 		}
 	}
 	return s.save()
+}
+
+// closed downloads the candles that have closed by now.
+func (s *Session) closed(ctx context.Context, since, now time.Time) ([]market.Candle, error) {
+	cs, err := market.FetchBack(ctx, s.api, s.cfg.Pair, s.cfg.Interval, since, now, nil)
+	for len(cs) > 0 && time.Unix(cs[len(cs)-1].Time, 0).Add(s.step).After(now) {
+		cs = cs[:len(cs)-1]
+	}
+	return cs, err
 }
 
 // catchUp books candles missed while the session was not running. Strategies
@@ -298,7 +313,7 @@ func (s *Session) tick(ctx context.Context, now time.Time) error {
 	var fresh []market.Candle
 	var err error
 	if missing > fusion.MaxCandles {
-		fresh, err = market.FetchBack(ctx, s.api, s.cfg.Pair, s.cfg.Interval, time.Unix(last+1, 0), now, nil)
+		fresh, err = s.closed(ctx, time.Unix(last+1, 0), now)
 	} else {
 		fresh, err = s.api.Candles(ctx, s.cfg.Pair, s.cfg.Interval, time.Time{}, max(3, missing))
 	}
@@ -306,8 +321,9 @@ func (s *Session) tick(ctx context.Context, now time.Time) error {
 		return err
 	}
 	slices.SortFunc(fresh, func(a, b market.Candle) int { return int(a.Time - b.Time) })
-	added := 0
 	s.forming = nil
+	var closed []market.Candle
+	complete, next := true, last+int64(s.step/time.Second)
 	for _, c := range fresh {
 		if c.Time <= last {
 			continue
@@ -316,6 +332,25 @@ func (s *Session) tick(ctx context.Context, now time.Time) error {
 			s.forming = &c
 			break
 		}
+		complete = complete && c.Time == next
+		next = c.Time + int64(s.step/time.Second)
+		closed = append(closed, c)
+	}
+	if complete {
+		s.waiting = time.Time{}
+	} else {
+		if s.waiting.IsZero() {
+			s.waiting = now
+			s.log.Warn("candles are missing, waiting for them", "after", time.Unix(last, 0).UTC())
+		}
+		if now.Sub(s.waiting) < holeWait {
+			return nil
+		}
+		s.log.Warn("going on without the missing candles, they are filled in if they arrive")
+		s.waiting = time.Time{}
+	}
+	added := 0
+	for _, c := range closed {
 		s.history = append(s.history, c)
 		s.record(c)
 		last = c.Time
@@ -324,6 +359,7 @@ func (s *Session) tick(ctx context.Context, now time.Time) error {
 	if added == 0 {
 		return nil
 	}
+	s.repair(ctx, now)
 	if err := s.save(); err != nil {
 		return err
 	}
@@ -423,7 +459,7 @@ func (s *Session) paper(ctx context.Context, o engine.Order) (engine.Fill, error
 	if err != nil {
 		return engine.Fill{}, err
 	}
-	return engine.Simulate(o, time.Now().Unix(), price, s.fee, s.meta), nil
+	return engine.Simulate(o, s.clock().Unix(), price, s.fee, s.meta), nil
 }
 
 // publish writes the report the dashboard shows.
@@ -455,7 +491,7 @@ func (s *Session) publish(running bool) error {
 		return err
 	}
 	if s.forming != nil {
-		r.To = time.Now().Unix()
+		r.To = s.clock().Unix()
 	}
 	return s.reports.Save(r)
 }

@@ -35,6 +35,7 @@ Everything between the candles and the fill is shared by all three modes. That i
 | Limits per minute: 1,000 requests, 240 for market data, 300 for orders | The client stays below them. A session with the default 15s polling uses about 4 requests a minute |
 | 1,440 candles per request, and `from` is ignored if `limit` is set | Downloads walk back from the newest candle |
 | The newest candle is still changing | It is shown in the dashboard but never given to a strategy |
+| Candles can arrive late, after newer ones | A session waits up to 2 minutes for a missing candle, then goes on and fills it in for the next 24 hours |
 | The order book is indicative and can be crossed | Used to estimate prices, never as a promise |
 | Pair limits can change | A session reads them at every start |
 
