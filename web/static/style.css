@@ -78,7 +78,7 @@ h2 { font-size: 12.5px; margin: 0; font-weight: 600; }
 /* Run: datasets, quote bar, charts, strategies, trades */
 .run {
   display: grid; gap: 1px; background: var(--line); height: 100%; min-height: 560px;
-  grid-template: auto auto auto minmax(0, 1fr) 224px / minmax(0, 1fr) 316px;
+  grid-template: auto auto auto minmax(0, 1fr) var(--book, 224px) / minmax(0, 1fr) 316px;
   grid-template-areas: "sets sets" "quote quote" "notes notes" "charts side" "book side";
 }
 .run > * { background: var(--panel); min-width: 0; min-height: 0; }
@@ -100,15 +100,18 @@ h2 { font-size: 12.5px; margin: 0; font-weight: 600; }
 .stack { position: relative; flex: 1; min-height: 0; }
 .stack canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
 .stack canvas.pan { cursor: grabbing; }
-.legend { position: absolute; left: 10px; right: 84px; pointer-events: none; display: flex; flex-wrap: wrap; gap: 0 12px; line-height: 18px; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel), 0 0 3px var(--panel); }
+.legend { position: absolute; left: 10px; right: 10px; pointer-events: none; display: flex; overflow: hidden; gap: 0 12px; line-height: 18px; }
 .legend b { font-weight: 600; }
 .legend span { color: var(--ink-2); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.legend .who { display: none; }
 .legend .on { color: var(--ink); font-weight: 600; }
 .legend i { font-style: normal; color: var(--ink); }
 .legend i.pos { color: var(--pos); } .legend i.neg { color: var(--neg); }
 
 .side { grid-area: side; overflow-y: auto; }
 .side > h2, .panel > h2 { padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.side > h2 { display: flex; justify-content: space-between; gap: 10px; }
+.side > h2 .sub { font-weight: 400; }
 .side > h2:not(:first-child) { border-top: 1px solid var(--line); }
 .stats { display: grid; grid-template-columns: 1fr auto; margin: 0; padding: 4px 12px 10px; }
 .stats dt, .stats dd { margin: 0; padding: 3.5px 0; border-bottom: 1px solid var(--grid); }
@@ -184,8 +187,10 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 3px; 
   #nav { max-height: 190px; }
   main { overflow: visible; }
   .run { height: auto; grid-template: auto / minmax(0, 1fr); grid-template-areas: "sets" "quote" "notes" "charts" "side" "book"; }
-  .stack { flex: none; height: 620px; }
+  .stack { flex: none; height: 680px; }
+  .legend .who { display: inline-flex; }
+  .legend:not(:first-of-type) { flex-wrap: wrap; }
   .stack canvas { touch-action: pan-y; }
   .book > div:last-child { max-height: 420px; }
 }
-@media (max-width: 480px) { .brand { font-size: 0; } .tools .sub { display: none; } }
+@media (max-width: 480px) { .brand { font-size: 0; } .tools .sub, .legend .note { display: none; } .legend { gap: 0 8px; } }

@@ -39,7 +39,7 @@ const ranges = [["1D", 1], ["1W", 7], ["1M", 30], ["3M", 91], ["6M", 182], ["1Y"
 class RunView {
   // pick is the index of the strategy in focus, or null for all of them.
   constructor(id, setups, group) {
-    Object.assign(this, { id, setups, hidden: new Set(), pick: null, sort: null, tab: "compare", all: false });
+    Object.assign(this, { id, setups, hidden: new Set(), pick: null, sort: null, tab: "compare", all: false, cells: [] });
     const legend = () => h("div", { class: "legend" });
     const share = (v, step) => percent(v, step < 0.001 ? 2 : step < 0.01 ? 1 : 0);
     const shown = field => this.list.filter(s => !this.hidden.has(s.i)).map(s => ({ values: s[field], stroke: s.stroke, on: s.i === this.pick, dim: this.pick !== null && s.i !== this.pick }));
@@ -51,6 +51,7 @@ class RunView {
         return [lo, hi];
       },
       paint: (p, ctx, a, b) => paintLines(this.stack, p, ctx, a, b, series()),
+      tags: b => series().filter(s => s.values[b] !== null && (s.on || this.pick === null)).map(s => ({ value: s.values[b], color: s.stroke })),
       format: share, exact: v => percent(v), legend: legend(),
     });
     this.panes = [
@@ -66,8 +67,8 @@ class RunView {
         exact: price,
         tags: b => [{ value: this.bars[b].c, color: this.bars[b].c >= this.bars[b].o ? "--up" : "--down" }],
       },
-      { weight: 3.2, ...lines(returns), tags: b => returns().filter(s => s.values[b] !== null).map(s => ({ value: s.values[b], color: s.stroke })) },
-      { weight: 2.2, ...lines(() => shown("drops")), limit: 0 },
+      { weight: 3.2, ...lines(returns) },
+      { weight: 2.4, ...lines(() => shown("drops")), limit: 0 },
     ];
     this.stack = new Stack(this.panes, {
       label: "Price, return and drawdown over time. Use the arrow keys to read values, plus and minus to zoom, Escape to see everything. The tables below have the numbers.",
@@ -100,6 +101,8 @@ class RunView {
       };
     });
     document.title = `${r.pair} · ${r.name}`;
+    // Just enough room for the results leaves the most for the charts.
+    this.el.style.setProperty("--book", clamp(66 + 27 * this.list.length, 172, 224) + "px");
     this.stack.setData(this.bars.map(b => b.t), r.barSeconds);
     this.update();
 
@@ -108,9 +111,10 @@ class RunView {
   }
   // focus returns the strategies whose trades are shown.
   focus() { return this.pick === null ? this.list.filter(s => !this.hidden.has(s.i)) : [this.list[this.pick]]; }
-  choose(i) {
-    // Picking a strategy leads to its trades, going back to all to the comparison.
-    if (i !== this.pick) this.tab = i === null ? "compare" : "trades";
+  // Picking a strategy leads to its trades, going back to all to the comparison,
+  // unless tab says where to stay.
+  choose(i, tab) {
+    if (i !== this.pick) this.tab = tab ?? (i === null ? "compare" : "trades");
     this.pick = i;
     this.all = false;
     this.update();
@@ -151,12 +155,31 @@ class RunView {
         modes && fact("Status", [status[0].toUpperCase() + status.slice(1), r.running && ` · ${new Date(r.updatedAt).toLocaleTimeString("en-GB")}`], stale(r) && "warn")));
     fill(this.notes,
       stale(r) && h("p", { class: "warn" }, "This session has stopped updating. Check the terminal it runs in."),
-      modes && (!r.running || stale(r)) && command(this.setups.find(s => s.id === r.id)?.command, "Continue this session in a terminal:"),
+      modes && (!r.running || stale(r)) && this.resume(),
       !this.started && h("p", {}, `Waiting for the first ${r.interval} candle to close. The chart shows the time before the start.`));
   }
 
-  // legends show the values at the crosshair, or the newest ones.
+  // resume says how to continue a session. A live one gets no command to copy.
+  resume() {
+    const setup = this.setups.find(s => s.id === this.r.id), rest = "It keeps its cash, positions and trades. Candles it missed are added, but the strategies don't trade on them.";
+    return setup ? command(setup.command, "Continue this session in a terminal. " + rest)
+      : h("p", {}, "To continue this session, start it again with the config file it was started with. " + rest);
+  }
+
+  // values are the numbers beside the strategies: at the crosshair, or the newest.
+  values() {
+    const i = this.stack.hover ?? this.bars.length - 1;
+    if (this.when) this.when.textContent = this.stack.hover === null ? "Latest values" : this.stack.stamp(this.stack.times[i]);
+    for (const { el, values, show, toned } of this.cells) {
+      const v = values[i];
+      el.textContent = show(v);
+      el.className = toned && v ? tone(v) : "";
+    }
+  }
+  // legends are the title bars of the charts. Strategies are named there only if
+  // the list of strategies is not beside the charts.
   legends() {
+    this.values();
     const { bars } = this, i = this.stack.hover ?? bars.length - 1, b = bars[i];
     if (!b) return;
     const value = (name, v, cls) => h("span", {}, name, h("i", { class: cls }, v));
@@ -164,12 +187,13 @@ class RunView {
     const trades = this.stack.hover === null ? [] : this.focus().flatMap(x => x.at.filter(t => t.i === i).map(t => ({ ...t, x }))).slice(0, 4);
     fill(this.panes[0].legend, h("b", {}, "Price"),
       value("O", price(b.o), dir), value("H", price(b.h), dir), value("L", price(b.l), dir), value("C", price(b.c), dir), value("Vol", compact(b.v)),
-      h("span", {}, s && key(s), s ? `▲ buys and ▼ sells of ${s.label}, shaded while invested` : "▲ buys and ▼ sells of all strategies"),
-      trades.map(t => h("span", {}, key(t.x), h("i", {}, `${t.side === "Buy" ? "▲ Bought" : "▼ Sold"} at ${price(t.price)}`), t.reason)));
-    const each = (field, show) => this.list.filter(x => !this.hidden.has(x.i)).map(x => h("span", { class: x.i === this.pick && "on" }, key(x), x.label, h("i", {}, show(x[field][i]))));
-    fill(this.panes[1].legend, h("b", {}, "Return"), each("returns", v => signed(v)),
-      !this.hidden.has("market") && h("span", {}, h("span", { class: "key dash" }), "Market", h("i", {}, signed(this.market.values[i]))));
-    fill(this.panes[2].legend, h("b", {}, "Drawdown"), each("drops", v => percent(v)));
+      trades.length
+        ? trades.map(t => h("span", { class: "note" }, key(t.x), h("i", {}, `${t.side === "Buy" ? "▲ Bought" : "▼ Sold"} at ${price(t.price)}`), t.reason))
+        : h("span", { class: "note" }, s && key(s), s ? `▲ buys ▼ sells of ${s.label}, shaded while invested` : "▲ buys ▼ sells of all strategies"));
+    const each = (field, show) => this.list.filter(x => !this.hidden.has(x.i)).map(x => h("span", { class: "who" + (x.i === this.pick ? " on" : "") }, key(x), x.label, h("i", {}, show(x[field][i]))));
+    fill(this.panes[1].legend, h("b", {}, "Return"), h("span", { class: "note" }, "since the start, after costs"), each("returns", v => signed(v)),
+      !this.hidden.has("market") && h("span", { class: "who" }, h("span", { class: "key dash" }), "Market", h("i", {}, signed(this.market.values[i]))));
+    fill(this.panes[2].legend, h("b", {}, "Drawdown"), h("span", { class: "note" }, "how far below its highest value so far"), each("drops", v => percent(v)));
   }
 
   toolbar() {
@@ -186,18 +210,22 @@ class RunView {
       h("span", { class: "sub" }, "Scroll to zoom, drag to move, double-click to reset. Times in UTC."));
   }
 
-  row(s, cells, name = s.label) {
+  // row is a strategy, or the market. Those in the list beside the charts have a
+  // checkbox, those in the comparison don't leave it when clicked.
+  row(s, cells, { name = s.label, list = false } = {}) {
     const key = s.i ?? "market";
-    return h("tr", { class: (s.i === undefined ? "" : "pick") + (this.hidden.has(key) ? " off" : ""), "aria-selected": s.i !== undefined && String(this.pick === s.i), onclick: s.i !== undefined && (() => this.choose(s.i)) },
+    return h("tr", { class: (s.i === undefined ? "" : "pick") + (this.hidden.has(key) ? " off" : ""), "aria-selected": s.i !== undefined && String(this.pick === s.i), onclick: s.i !== undefined && (() => this.choose(s.i, list ? undefined : "compare")) },
       h("td", {}, h("div", { class: "name" },
-        h("input", { type: "checkbox", checked: !this.hidden.has(key), "aria-label": "Show " + name, onclick: e => e.stopPropagation(), onchange: e => { this.hidden[e.target.checked ? "delete" : "add"](key); this.update(); } }),
+        list && h("input", { type: "checkbox", checked: !this.hidden.has(key), "aria-label": "Show " + name, onclick: e => e.stopPropagation(), onchange: e => { this.hidden[e.target.checked ? "delete" : "add"](key); this.update(); } }),
         s.i === undefined ? h("span", { class: "key dash" }) : h("span", { class: "key", style: { background: color(s.i) } }),
         s.i === undefined ? name : h("button", { type: "button", title: describe(s) }, name), s.mode === "live" && live())),
       cells);
   }
   sidebar() {
-    const { r, list } = this, s = list[this.pick], q = quote(r), cell = (v, text) => h("td", { class: tone(v) }, text);
-    const top = this.side.scrollTop;
+    const { r, list } = this, s = list[this.pick], q = quote(r), top = this.side.scrollTop;
+    this.cells = [];
+    const cell = (values, show, toned) => { const el = h("td"); this.cells.push({ el, values, show, toned }); return el; };
+    this.when = h("span", { class: "sub" });
     const facts = s && [
       ["Equity", `${plain(s.metrics.finalEquity)} ${q}`],
       ["Started with", `${plain(s.cash)} ${q}`],
@@ -205,24 +233,25 @@ class RunView {
       ...columns.map(c => { const v = c.get(s, r); return [c.name, c.show(v), c.tone && tone(v), c.title]; }),
     ];
     fill(this.side,
-      h("h2", {}, "Strategies"),
-      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Return"), h("th", {}, "vs market"))),
+      h("h2", {}, "Strategies", this.when),
+      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Return"), h("th", {}, "Drawdown"))),
         h("tbody", {},
           h("tr", { class: "pick", "aria-selected": String(this.pick === null), onclick: () => this.choose(null) },
             h("td", { colSpan: 3 }, h("div", { class: "name" }, h("span", { class: "space" }), h("button", { type: "button" }, "All strategies")))),
-          list.map(x => { const v = x.metrics.return; return this.row(x, [cell(v, signed(v)), cell(v - r.market, points(v - r.market))]); }),
-          this.row({}, [cell(r.market, signed(r.market)), h("td")], "Market, no costs"))),
-      !s && h("p", { class: "sub" }, "Select a strategy to focus on it: its trades, when it was invested and its details. The checkboxes hide lines."),
+          list.map(x => this.row(x, [cell(x.returns, v => signed(v), true), cell(x.drops, v => percent(v))], { list: true })),
+          this.row({}, [cell(this.market.values, v => signed(v), true), h("td")], { name: "Market, no costs", list: true }))),
+      !s && h("p", { class: "sub" }, "The values follow the crosshair. Select a strategy to focus on it: its trades, when it was invested and its details. The checkboxes hide lines."),
       s && [h("h2", {}, s.label), s.status && h("p", { class: s.halted ? "neg" : "warn" }, s.status),
         h("dl", { class: "stats" }, facts.flatMap(([name, v, cls, title]) => [h("dt", { title }, name), h("dd", { class: cls }, v)]),
           Object.entries(s.params ?? {}).flatMap(([k, v]) => [h("dt", {}, k.replaceAll("_", " ")), h("dd", {}, String(v))]))]);
+    this.values();
     this.side.scrollTop = top;
   }
 
   book() {
     const s = this.list[this.pick], tab = (id, name) => h("button", { type: "button", role: "tab", "aria-selected": String(this.tab === id), onclick: () => { this.tab = id; this.book(); } }, name);
     const count = this.focus().reduce((n, x) => n + x.at.length, 0);
-    fill(this.tabs, tab("compare", "Comparison"), tab("trades", `Trades of ${s ? s.label : "all strategies"} (${number(count, 0)})`));
+    fill(this.tabs, tab("compare", "Results, full period"), tab("trades", `Trades of ${s ? s.label : "all strategies"} (${number(count, 0)})`));
     const { scrollTop, scrollLeft } = this.table;
     fill(this.table, this.tab === "trades" ? this.trades() : this.compare());
     Object.assign(this.table, { scrollTop, scrollLeft });

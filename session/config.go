@@ -28,6 +28,7 @@ type Config struct {
 	Cash       float64       `yaml:"cash,omitempty"` // starting cash per strategy, in the quote asset
 	Live       LiveLimits    `yaml:"live,omitempty"`
 	Strategies []Entry       `yaml:"strategies"`
+	Path       string        `yaml:"-"` // the file it was loaded from
 }
 
 // Entry is a strategy in a session.
@@ -50,6 +51,7 @@ func LoadConfig(path string) (Config, error) {
 	if err := engine.LoadYAML(path, &c); err != nil {
 		return c, err
 	}
+	c.Path = path
 	return c, c.Validate()
 }
 

@@ -486,6 +486,7 @@ func (s *Session) publish(running bool) error {
 	r := &engine.Report{
 		ID: s.ReportID(), Name: s.cfg.Name, Kind: engine.KindSession, Pair: s.cfg.Pair, Interval: s.cfg.Interval,
 		CreatedAt: s.st.CreatedAt, UpdatedAt: time.Now().UTC(), Running: running, Fee: s.fee.InexactFloat64(),
+		Config: s.cfg.Path,
 	}
 	if err := r.Fill(s.st.Lead, bars, series); err != nil {
 		return err

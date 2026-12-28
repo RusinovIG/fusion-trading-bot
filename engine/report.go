@@ -58,6 +58,7 @@ type Report struct {
 	Bars        []Bar     `json:"bars,omitempty"`
 	Lead        int       `json:"lead"` // entries in Bars before the start, for context
 	Description string    `json:"description,omitempty"`
+	Config      string    `json:"config,omitempty"` // file a session was started with
 }
 
 // Bar is a candle for display.

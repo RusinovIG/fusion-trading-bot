@@ -1,14 +1,14 @@
 // A stack of charts on one canvas that share a time axis, a visible range and a
 // crosshair. No dependencies.
 
-const AXIS = 76, FOOT = 22, MIN_BARS = 8;
+const AXIS = 76, FOOT = 22, GAP = 10, MIN_BARS = 8;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export class Stack {
   // panes: [{ weight, extent(a, b), paint(pane, ctx, a, b), format(v, step), exact(v),
   // tags(b), legend, limit }]. limit is the largest value that makes sense.
   // format labels the axis, exact a single value.
-  // legend is an element placed at the top of its pane.
+  // legend is an element for the title bar above its pane.
   constructor(panes, { label, onHover, onRange }) {
     Object.assign(this, { panes, onHover, onRange, times: [], barSeconds: 60, range: [0, 1], hover: null });
     const c = this.canvas = document.createElement("canvas");
@@ -151,18 +151,28 @@ export class Stack {
     ctx.clearRect(0, 0, W, H);
     ctx.font = "11.5px system-ui, -apple-system, sans-serif";
     this.w = Math.max(50, W - AXIS);
-    const [a, b] = this.visible(), space = H - FOOT, total = this.panes.reduce((s, p) => s + p.weight, 0);
+    const [a, b] = this.visible(), space = H - FOOT - GAP * (this.panes.length - 1), total = this.panes.reduce((s, p) => s + p.weight, 0);
     const ticks = this.times.length ? this.ticks(a, b) : [];
     let top = 0;
     for (const p of this.panes) {
-      Object.assign(p, { top, h: Math.round(space * p.weight / total) });
-      p.legend.style.top = top + 5 + "px";
-      top += p.h;
+      // A title bar, the chart, and a gap before the next one. top and h are the chart's.
+      const bar = Math.min((p.legend.offsetHeight || 18) + 8, space / this.panes.length / 2), all = Math.round(space * p.weight / total);
+      Object.assign(p, { top: top + bar, h: all - bar });
+      p.legend.style.top = top + 4 + "px";
+      ctx.fillStyle = this.css("--raise");
+      ctx.fillRect(0, top, W, bar);
       if (this.times.length) this.pane(p, ctx, a, b, ticks);
+      top += all;
       ctx.fillStyle = this.css("--line");
-      ctx.fillRect(0, p.top + p.h - 1, W, 1);
+      ctx.fillRect(this.w, p.top, 1, p.h);
+      ctx.fillRect(0, top - 1, W, 1);
+      if (p === this.panes.at(-1)) break;
+      ctx.fillStyle = this.css("--bg");
+      ctx.fillRect(0, top, W, GAP);
+      top += GAP;
+      ctx.fillStyle = this.css("--line");
+      ctx.fillRect(0, top - 1, W, 1);
     }
-    ctx.fillRect(this.w, 0, 1, H);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const t of ticks) {
@@ -174,8 +184,7 @@ export class Stack {
   pane(p, ctx, a, b, ticks) {
     let [lo, hi] = p.extent(a, b);
     if (!(hi > lo)) { const pad = Math.abs(hi) * 0.01 || 0.01; lo -= pad; hi += pad; }
-    // Leave room for the legend above and a little air below.
-    const head = Math.min((p.legend.offsetHeight || 18) + 14, p.h * 0.5), foot = 8;
+    const head = 10, foot = 8; // a little air
     p.y = v => p.top + head + (hi - v) / (hi - lo) * (p.h - head - foot);
     p.value = y => hi - (y - p.top - head) / (p.h - head - foot) * (hi - lo);
     const step = p.step = niceStep((hi - lo) / Math.max(2, (p.h - head) / 42));
@@ -204,7 +213,7 @@ export class Stack {
   placeTags(p, tags) {
     const gap = 17, lo = p.top + 9, hi = p.top + p.h - 10;
     const items = tags.map(t => ({ ...t, y: clamp(p.y(t.value), lo, hi) })).sort((s, t) => s.y - t.y);
-    if (items.length * gap > p.h) return [];
+    if (items.length * gap > p.h * 0.7) return []; // the scale matters more
     items.forEach((t, i) => { t.at = Math.max(t.y, i ? items[i - 1].at + gap : lo); });
     for (let i = items.length - 1, limit = hi; i >= 0; i--) { items[i].at = Math.min(items[i].at, limit); limit = items[i].at - gap; }
     return items;
@@ -222,7 +231,7 @@ export class Stack {
     ctx.strokeStyle = this.css("--ink-2");
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
-    line(ctx, x + 0.5, 0, x + 0.5, H - FOOT);
+    for (const q of this.panes) line(ctx, x + 0.5, q.top, x + 0.5, q.top + q.h);
     const p = this.hoverY !== null && this.panes.find(q => this.hoverY >= q.top && this.hoverY < q.top + q.h);
     if (p) line(ctx, 0, Math.round(this.hoverY) + 0.5, this.w, Math.round(this.hoverY) + 0.5);
     ctx.setLineDash([]);

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,7 +24,8 @@ func TestServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	configs := t.TempDir()
-	h := (&Server{Store: st, Reports: engine.Reports{Dir: t.TempDir()}, Log: slog.New(slog.DiscardHandler),
+	reports := engine.Reports{Dir: t.TempDir()}
+	h := (&Server{Store: st, Reports: reports, Log: slog.New(slog.DiscardHandler),
 		Configs: configs, Command: func(p string) string { return "run " + p }}).Handler()
 	call := func(method, path, body string, header ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:8080"+path, strings.NewReader(body))
@@ -69,6 +71,26 @@ func TestServer(t *testing.T) {
 	}
 	if w = call("GET", "/api/sessions", ""); !strings.Contains(w.Body.String(), s.ID) {
 		t.Errorf("not listed: %s", w.Body)
+	}
+
+	// Sessions started with a config elsewhere can be continued too, but a live
+	// one gets no command.
+	elsewhere := t.TempDir()
+	for name, extra := range map[string]string{"Other": "", "Real": "    mode: live\nlive: {max_order: 10, max_loss: 0.1, max_slippage: 0.01}\n"} {
+		path := filepath.Join(elsewhere, name+".yaml")
+		text := "name: " + name + "\npair: BTC-EUR\ninterval: 5m\nstrategies:\n  - strategy: dca\n" + extra
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if c, err := session.LoadConfig(path); err != nil || c.HasLive() != (extra != "") {
+			t.Fatalf("%v, %+v", err, c)
+		}
+		if err := reports.Save(&engine.Report{ID: session.ReportID(name), Kind: engine.KindSession, Config: path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b := call("GET", "/api/sessions", "").Body.String(); !strings.Contains(b, "run "+filepath.Join(elsewhere, "Other.yaml")) || strings.Contains(b, "Real") || !strings.Contains(b, s.ID) {
+		t.Errorf("sessions: %s", b)
 	}
 
 	rejected := []struct {

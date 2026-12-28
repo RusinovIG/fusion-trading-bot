@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path/filepath"
+	"strings"
 
 	"github.com/RusinovIG/fusion-trading-bot/engine"
 	"github.com/RusinovIG/fusion-trading-bot/session"
@@ -23,17 +24,35 @@ func (s *Server) describe(c session.Config, path string) setup {
 	return setup{ID: session.ReportID(c.Name), Name: c.Name, Pair: c.Pair, Interval: c.Interval, Command: s.Command(path)}
 }
 
-// setups lists the paper sessions in the config folder. Live ones are left out:
-// starting those should take more than copying a command.
+// setups lists the paper sessions in the config folder, and those that were
+// started with a config elsewhere. Live ones are left out: starting those should
+// take more than copying a command.
 func (s *Server) setups() ([]setup, error) {
 	files, err := filepath.Glob(filepath.Join(s.Configs, "*.yaml"))
 	if err != nil {
 		return nil, err
 	}
-	out := []setup{}
+	out, known := []setup{}, map[string]bool{}
+	add := func(path, id string) {
+		c, err := session.LoadConfig(path)
+		if err != nil || c.HasLive() || id != "" && id != session.ReportID(c.Name) {
+			return
+		}
+		if d := s.describe(c, path); !known[d.ID] {
+			known[d.ID] = true
+			out = append(out, d)
+		}
+	}
 	for _, f := range files {
-		if c, err := session.LoadConfig(f); err == nil && !c.HasLive() {
-			out = append(out, s.describe(c, f))
+		add(f, "")
+	}
+	started, err := filepath.Glob(filepath.Join(s.Reports.Dir, "session-*.json"))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range started {
+		if r, err := s.Reports.Load(strings.TrimSuffix(filepath.Base(f), ".json")); err == nil && r.Config != "" {
+			add(r.Config, r.ID)
 		}
 	}
 	return out, nil
