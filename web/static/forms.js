@@ -1,6 +1,6 @@
 // The pages that set up backtests and sessions.
 
-import { api, day, h, number, page, panel, synthetic } from "./util.js";
+import { api, backtestLink, day, h, number, page, panel, synthetic } from "./util.js";
 
 const field = (label, props) => {
   const input = h("input", props);
@@ -70,7 +70,7 @@ export async function showForm() {
             datasets: checks.filter(c => c.input.checked).map(c => ({ pair: c.d.pair, interval: c.d.interval, ...range })),
             strategies: picker.read(),
           });
-          location.hash = res.ids.length > 1 ? "#/suite/" + res.suite : "#/run/" + res.ids[0];
+          location.hash = backtestLink(res.suite);
         } catch (err) {
           error.textContent = err.message;
         } finally {
@@ -115,7 +115,7 @@ export async function showSessionForm() {
             name: f.name.input.value, pair: f.pair.input.value.toUpperCase(), interval: interval.value,
             cash: Number(f.cash.input.value), strategies: picker.read(),
           });
-          location.hash = "#/start/" + s.id;
+          location.hash = "#/session/" + s.id;
         } catch (err) {
           error.textContent = err.message;
         } finally {
@@ -144,11 +144,8 @@ export function command(text, label) {
   return h("div", { class: "command" }, h("p", {}, label), h("div", {}, h("pre", {}, text), copy));
 }
 
-// showStart explains how to start a session, and opens it once it runs.
-export async function showStart(id, runs, setups) {
-  if (runs.some(r => r.id === id)) { location.replace("#/run/" + id); return; }
-  const s = setups.find(x => x.id === id);
-  if (!s) throw new Error("not found");
+// showStart explains how to start a session that has not run yet.
+export function showStart(s) {
   document.title = s.name;
   page(h("h1", {}, s.name), h("p", { class: "sub" }, `${s.pair}, ${s.interval} candles · paper · not started`),
     panel("Start it in a terminal", "Open one in the folder the dashboard was started from",

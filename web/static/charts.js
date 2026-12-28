@@ -6,7 +6,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export class Stack {
   // panes: [{ weight, extent(a, b), paint(pane, ctx, a, b), format(v, step), exact(v),
-  // tags(b), legend }]. format labels the axis, exact a single value.
+  // tags(b), legend, limit }]. limit is the largest value that makes sense.
+  // format labels the axis, exact a single value.
   // legend is an element placed at the top of its pane.
   constructor(panes, { label, onHover, onRange }) {
     Object.assign(this, { panes, onHover, onRange, times: [], barSeconds: 60, range: [0, 1], hover: null });
@@ -177,8 +178,8 @@ export class Stack {
     const head = Math.min((p.legend.offsetHeight || 18) + 14, p.h * 0.5), foot = 8;
     p.y = v => p.top + head + (hi - v) / (hi - lo) * (p.h - head - foot);
     p.value = y => hi - (y - p.top - head) / (p.h - head - foot) * (hi - lo);
-    const step = p.step = niceStep((hi - lo) / Math.max(1.5, (p.h - head) / 42));
-    const top = p.value(p.top + 8), bottom = p.value(p.top + p.h - 8), tags = this.placeTags(p, p.tags?.(b) ?? []);
+    const step = p.step = niceStep((hi - lo) / Math.max(2, (p.h - head) / 42));
+    const top = Math.min(p.value(p.top + 8), p.limit ?? Infinity), bottom = p.value(p.top + p.h - 8), tags = this.placeTags(p, p.tags?.(b) ?? []);
     ctx.fillStyle = this.css("--grid");
     for (const t of ticks) ctx.fillRect(Math.round(this.x(t.i)), p.top, 1, p.h);
     ctx.textAlign = "left";
@@ -242,12 +243,17 @@ export class Stack {
       const t = this.times[i], before = this.times[i - 1];
       if (unit.key(t) === unit.key(before)) continue;
       if (out.length && this.x(i) - this.x(out.at(-1).i) < 44) continue;
-      const now = new Date(t * 1000), was = new Date(before * 1000);
-      if (now.getUTCFullYear() !== was.getUTCFullYear()) out.push({ i, text: String(now.getUTCFullYear()), strong: true });
-      else if (now.getUTCMonth() !== was.getUTCMonth()) out.push({ i, text: month.format(now), strong: unit.size < 28 * DAY });
-      else if (unit.size >= DAY) out.push({ i, text: String(now.getUTCDate()) });
-      else if (now.getUTCDate() !== was.getUTCDate()) out.push({ i, text: date.format(now), strong: true });
-      else out.push({ i, text: clock.format(now) });
+      // Name the year, month or day when it differs from the label before.
+      const now = new Date(t * 1000), was = new Date((out.length ? this.times[out.at(-1).i] : before) * 1000);
+      const first = !out.length && unit.size >= DAY, monthly = unit.size >= 28 * DAY;
+      const newYear = now.getUTCFullYear() !== was.getUTCFullYear(), newMonth = newYear || now.getUTCMonth() !== was.getUTCMonth();
+      let text = clock.format(now), strong = false;
+      if (newYear) [text, strong] = [monthly ? String(now.getUTCFullYear()) : monthYear.format(now), true];
+      else if (monthly) text = month.format(now);
+      else if (newMonth || first) [text, strong] = [date.format(now), true];
+      else if (unit.size >= DAY) text = String(now.getUTCDate());
+      else if (now.getUTCDate() !== was.getUTCDate()) [text, strong] = [date.format(now), true];
+      out.push({ i, text, strong });
     }
     return out;
   }
@@ -257,6 +263,7 @@ export class Stack {
 const DAY = 86400;
 const utc = o => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...o });
 const month = utc({ month: "short" }), date = utc({ day: "numeric", month: "short" });
+const monthYear = utc({ month: "short", year: "numeric" });
 const clock = utc({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const full = utc({ weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const fullTime = utc({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -277,13 +284,14 @@ function readable(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#0b0e12" : "#fff";
 }
 
-// paintLines draws series = [{ values, stroke, dash, on }], one value per candle
-// or null. The one that is on is drawn last, on top.
+// paintLines draws series = [{ values, stroke, dash, on, dim }], one value per
+// candle or null. The one that is on is drawn last, on top.
 export function paintLines(stack, p, ctx, a, b, series) {
   ctx.lineJoin = "round";
   for (const s of [...series].sort((x, y) => !!x.on - !!y.on)) {
     ctx.strokeStyle = stack.css(s.stroke);
     ctx.lineWidth = s.on ? 2.25 : 1.4;
+    ctx.globalAlpha = s.dim ? 0.4 : 1;
     ctx.setLineDash(s.dash ? [4, 3] : []);
     ctx.beginPath();
     let pen = false;
@@ -295,16 +303,18 @@ export function paintLines(stack, p, ctx, a, b, series) {
     ctx.stroke();
     ctx.setLineDash([]);
   }
+  ctx.globalAlpha = 1;
 }
 
-// paintCandles draws candles over their volume, and one strategy's trades and
-// holding periods: picked = { trades: [{ i, side }], held: [[from, to]], stroke }.
-export function paintCandles(stack, p, ctx, a, b, bars, picked) {
+// paintCandles draws candles over their volume, and the trades of strategies:
+// [{ trades: [{ i, side }], held: [[from, to]], stroke }]. If there is just one,
+// the time it holds a position is shaded.
+export function paintCandles(stack, p, ctx, a, b, bars, strategies) {
   const slot = stack.slot(), body = Math.max(1, Math.min(14, Math.floor(slot * 0.72))), bottom = p.top + p.h - 1;
-  if (picked) {
-    ctx.fillStyle = stack.css(picked.stroke);
+  if (strategies.length === 1) {
+    ctx.fillStyle = stack.css(strategies[0].stroke);
     ctx.globalAlpha = 0.09;
-    for (const [from, to] of picked.held) {
+    for (const [from, to] of strategies[0].held) {
       if (to < a || from > b) continue;
       const x = stack.x(from) - slot / 2;
       ctx.fillRect(x, p.top, stack.x(to) + slot / 2 - x, p.h);
@@ -334,7 +344,7 @@ export function paintCandles(stack, p, ctx, a, b, bars, picked) {
       if (body > 1) ctx.fillRect(x - Math.floor(body / 2), high, body, Math.max(1, low - high));
     }
   }
-  for (const t of picked?.trades ?? []) {
+  for (const t of strategies.flatMap(s => s.trades.map(x => ({ ...x, stroke: s.stroke })))) {
     if (t.i < a || t.i > b) continue;
     const d = t.side === "Buy" ? 1 : -1, x = stack.x(t.i);
     const y = clamp(p.y(d > 0 ? bars[t.i].l : bars[t.i].h) + 5 * d, p.top + 12, bottom - 12);
@@ -347,7 +357,7 @@ export function paintCandles(stack, p, ctx, a, b, bars, picked) {
     ctx.lineWidth = 3;
     ctx.strokeStyle = stack.css("--panel");
     ctx.stroke();
-    ctx.fillStyle = stack.css(picked.stroke);
+    ctx.fillStyle = stack.css(t.stroke);
     ctx.fill();
   }
 }

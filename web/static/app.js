@@ -7,40 +7,56 @@ import { api, fill, h, local, main, state } from "./util.js";
 
 const nav = document.getElementById("nav"), theme = document.getElementById("theme");
 let setups = [];
+let waitingFor = null; // the session whose start page is open
+
+// parse reads the address: #/new/backtest, #/new/session, #/session/<id>,
+// #/backtest/<id> or #/backtest/<id>/<run>.
+function parse() {
+  const [, page, id, run] = location.hash.split("/");
+  return { page, id, run };
+}
 
 async function sidebar() {
   const [runs, configs] = await Promise.all([api("/api/runs"), api("/api/sessions")]);
   setups = configs;
-  const item = (href, name, ...detail) => h("a", { href, title: name, "aria-current": location.hash === href && "page" }, h("b", {}, name), h("small", {}, detail));
+  const at = parse(), here = (page, id) => at.page === page && at.id === id && "page";
+  const item = (page, id, name, ...detail) => h("a", { href: `#/${page}/${id}`, title: name, "aria-current": here(page, id) }, h("b", {}, name), h("small", {}, detail));
+  const heading = (name, page) => h("header", {}, h("h2", {}, name), h("a", { class: "button", href: "#/new/" + page, "aria-label": "New " + page, "aria-current": here("new", page) }, "+ New"));
   const sessions = runs.filter(r => r.kind === "session"), waiting = setups.filter(s => !runs.some(r => r.id === s.id));
-  const suites = Object.values(Object.groupBy(runs.filter(r => r.kind === "backtest"), r => r.suite || r.id));
+  const suites = Object.values(Object.groupBy(runs.filter(r => r.kind === "backtest"), r => r.suite));
   fill(nav,
-    h("h2", {}, "Sessions"),
-    !sessions.length && !waiting.length && h("p", {}, "Compare strategies on live prices with a new session."),
-    waiting.map(s => item("#/start/" + s.id, s.name, h("span", { class: "dot" }), `${s.pair} ${s.interval} · not started`)),
-    sessions.map(r => item("#/run/" + r.id, r.name, h("span", { class: "dot " + state(r) }),
+    heading("Sessions", "session"),
+    !sessions.length && !waiting.length && h("p", {}, "Compare strategies on live prices."),
+    waiting.map(s => item("session", s.id, s.name, h("span", { class: "dot not" }), `${s.pair} ${s.interval} · not started`)),
+    sessions.map(r => item("session", r.id, r.name, h("span", { class: "dot " + state(r) }),
       `${r.pair} ${r.interval} · ${r.strategies.some(s => s.mode === "live") ? "live, " : ""}${state(r)}`)),
-    suites.length > 0 && h("h2", {}, "Backtests"),
-    suites.map(g => item(g.length > 1 ? "#/suite/" + g[0].suite : "#/run/" + g[0].id, g[0].name,
-      `${g.length > 1 ? g.length + " datasets" : g[0].pair + " " + g[0].interval} · ${local(g[0].createdAt)}`)));
+    heading("Backtests", "backtest"),
+    !suites.length && h("p", {}, "Compare strategies on historical prices."),
+    suites.map(g => item("backtest", g[0].suite, g[0].name, `${g.length > 1 ? g.length + " datasets" : g[0].pair + " " + g[0].interval} · ${local(g[0].createdAt)}`)));
   return runs;
 }
 
 async function route() {
   closeRun();
-  const hash = location.hash, [, page, id] = hash.split("/");
+  const hash = location.hash, { page, id, run } = parse();
+  waitingFor = null;
   try {
     const runs = await sidebar();
     if (location.hash !== hash) return; // the user has moved on
-    if (page === "run") await showRun(id, setups);
-    else if (page === "suite") await showSuite(id, runs);
-    else if (page === "session") await showSessionForm();
-    else if (page === "start") await showStart(id, runs, setups);
-    else if (page === "new" || !runs.length) await showForm();
+    const setup = setups.find(s => s.id === id), group = runs.filter(r => r.suite === id).sort((a, b) => a.id < b.id ? -1 : 1);
+    if (page === "new" && id === "session") await showSessionForm();
+    else if (page === "new" || (!page && !runs.length)) await showForm();
+    else if (page === "session" && setup && !runs.some(r => r.id === id)) {
+      showStart(setup);
+      waitingFor = id;
+    } else if (page === "session") await showRun(id, { setups });
+    else if (page === "backtest" && !group.length) throw new Error("There is no such backtest.");
+    else if (page === "backtest" && !run && group.length > 1) showSuite(group);
+    else if (page === "backtest") await showRun(run ?? group[0].id, { group });
     else {
       const first = runs.find(r => r.running) ?? runs[0];
-      const many = first.suite && runs.filter(r => r.suite === first.suite).length > 1;
-      location.replace(many ? "#/suite/" + first.suite : "#/run/" + first.id);
+      if (!first) { location.replace("#/new/backtest"); return; }
+      location.replace(first.kind === "session" ? "#/session/" + first.id : "#/backtest/" + first.suite);
       return;
     }
   } catch (err) {
@@ -68,6 +84,5 @@ route();
 setInterval(async () => {
   if (document.hidden) return;
   const runs = await sidebar().catch(() => []);
-  const [, page, id] = location.hash.split("/");
-  if (page === "start" && runs.some(r => r.id === id)) location.replace("#/run/" + id);
+  if (waitingFor && runs.some(r => r.id === waitingFor)) route();
 }, 5000);

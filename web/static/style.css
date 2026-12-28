@@ -43,7 +43,10 @@ button.primary:hover { opacity: .88; }
 button:disabled { opacity: .45; cursor: default; }
 
 #nav { grid-area: nav; background: var(--panel); overflow-y: auto; padding-bottom: 16px; }
-#nav h2 { font-size: 11.5px; font-weight: 600; color: var(--ink-2); margin: 12px 14px 4px; }
+#nav header { display: flex; align-items: center; justify-content: space-between; margin: 12px 8px 4px 14px; }
+#nav h2 { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+#nav header a { padding: 1px 8px; }
+#nav header a[aria-current] { box-shadow: none; }
 #nav p { margin: 0 14px; color: var(--ink-2); }
 #nav a { display: block; padding: 5px 14px; text-decoration: none; }
 #nav a:hover { background: var(--raise); }
@@ -54,6 +57,7 @@ button:disabled { opacity: .45; cursor: default; }
 .dot.running { background: var(--pos); }
 .dot.not { background: var(--warn); }
 
+main:focus-visible { outline: none; }
 main { grid-area: main; background: var(--bg); overflow: auto; outline: none; min-width: 0; }
 h1 { font-size: 17px; line-height: 1.3; margin: 0; font-weight: 650; }
 h2 { font-size: 12.5px; margin: 0; font-weight: 600; }
@@ -64,13 +68,21 @@ h2 { font-size: 12.5px; margin: 0; font-weight: 600; }
 .key { width: 12px; height: 3px; border-radius: 1px; flex: none; display: inline-block; }
 .key.dash { background: repeating-linear-gradient(90deg, var(--ink-2) 0 3px, transparent 3px 5px); }
 
-/* Run: quote bar, charts, strategies, trades */
+/* The summary and datasets of one backtest */
+.sets { display: flex; gap: 2px; padding: 0 8px; background: var(--panel); overflow-x: auto; }
+.sets a { padding: 6px 10px 5px; text-decoration: none; color: var(--ink-2); white-space: nowrap; border-bottom: 2px solid transparent; }
+.sets a:hover { color: var(--ink); }
+.sets a[aria-current] { color: var(--ink); font-weight: 600; border-color: var(--ink); }
+.suite > .sets { border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+
+/* Run: datasets, quote bar, charts, strategies, trades */
 .run {
   display: grid; gap: 1px; background: var(--line); height: 100%; min-height: 560px;
-  grid-template: auto auto minmax(0, 1fr) 224px / minmax(0, 1fr) 316px;
-  grid-template-areas: "quote quote" "notes notes" "charts side" "book side";
+  grid-template: auto auto auto minmax(0, 1fr) 224px / minmax(0, 1fr) 316px;
+  grid-template-areas: "sets sets" "quote quote" "notes notes" "charts side" "book side";
 }
 .run > * { background: var(--panel); min-width: 0; min-height: 0; }
+.run > .sets { grid-area: sets; }
 .quote { grid-area: quote; display: flex; align-items: center; gap: 4px 22px; padding: 7px 14px; flex-wrap: wrap; }
 .quote h1 { display: flex; align-items: center; }
 .quote .last { font-size: 17px; font-weight: 650; }
@@ -91,6 +103,7 @@ h2 { font-size: 12.5px; margin: 0; font-weight: 600; }
 .legend { position: absolute; left: 10px; right: 84px; pointer-events: none; display: flex; flex-wrap: wrap; gap: 0 12px; line-height: 18px; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel), 0 0 3px var(--panel); }
 .legend b { font-weight: 600; }
 .legend span { color: var(--ink-2); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.legend .on { color: var(--ink); font-weight: 600; }
 .legend i { font-style: normal; color: var(--ink); }
 .legend i.pos { color: var(--pos); } .legend i.neg { color: var(--neg); }
 
@@ -117,7 +130,9 @@ tr[aria-selected=true] td:first-child { box-shadow: inset 2px 0 var(--ink); }
 tr.off .name > :not(input) { opacity: .45; }
 .name { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .name input { margin: 0; width: 12px; height: 12px; accent-color: var(--ink-2); }
-.name button { all: unset; cursor: pointer; font-weight: 550; overflow: hidden; text-overflow: ellipsis; }
+.name button { all: unset; cursor: pointer; font-weight: 550; white-space: normal; overflow-wrap: anywhere; }
+.book .name button { white-space: nowrap; }
+.name .space { width: 31px; flex: none; }
 .name button:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
 .side table { table-layout: fixed; }
 .side th:first-child { width: 50%; }
@@ -168,7 +183,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 3px; 
   body { grid-template: 40px auto auto / minmax(0, 1fr); grid-template-areas: "top" "nav" "main"; }
   #nav { max-height: 190px; }
   main { overflow: visible; }
-  .run { height: auto; grid-template: auto / minmax(0, 1fr); grid-template-areas: "quote" "notes" "charts" "side" "book"; }
+  .run { height: auto; grid-template: auto / minmax(0, 1fr); grid-template-areas: "sets" "quote" "notes" "charts" "side" "book"; }
   .stack { flex: none; height: 620px; }
   .stack canvas { touch-action: pan-y; }
   .book > div:last-child { max-height: 420px; }

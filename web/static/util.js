@@ -26,6 +26,16 @@ export const page = (...children) => fill(main, h("div", { class: "page" }, chil
 export const panel = (title, note, ...body) => h("section", { class: "panel" },
   h("header", {}, h("h2", {}, title), typeof note === "string" ? h("span", { class: "sub" }, note) : note), h("div", { class: "body" }, body));
 
+// Every backtest has one address, whether it covers one dataset or several.
+export const backtestLink = (suite, run) => "#/backtest/" + suite + (run ? "/" + run : "");
+
+// datasetTabs leads from any part of a backtest to its other parts. One with a
+// single dataset has no parts.
+export const datasetTabs = (group, active) => group.length > 1 && h("nav", { class: "sets", "aria-label": "Datasets" },
+  h("a", { href: backtestLink(group[0].suite), "aria-current": !active && "page" }, "Summary"),
+  group.map(r => h("a", { href: backtestLink(r.suite, r.id), "aria-current": r.id === active && "page" }, datasetName(r))));
+export const datasetName = r => `${r.pair} ${r.interval}${r.description ? " · " + r.description : ""}`;
+
 export async function api(path, body) {
   const res = await fetch(path, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json();
@@ -34,7 +44,7 @@ export async function api(path, body) {
 }
 
 const none = v => v === null || v === undefined;
-const minus = s => s.replace("-", "−");
+const minus = s => s.replace(/^-(?=[0.]+$)/, "").replace("-", "−"); // no minus for what rounds to zero
 export const number = (v, digits) => v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export const plain = (v, digits = 2) => none(v) ? "–" : minus(number(v, digits));
 export const percent = (v, digits = 1) => none(v) ? "–" : minus(number(v * 100, digits)) + "%";

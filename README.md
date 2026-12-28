@@ -52,8 +52,11 @@ One strategy per session can trade with real money while the others run on paper
 
 ## Read the dashboard
 
-- **Strategies by dataset** shows one suite across all its datasets. Look here first: a strategy that shines on one dataset and fails on the rest is probably fitted to it.
-- **Strategies**, on the right of a run, has the totals. Click one to see its trades on the price chart and in the table, with details below. Untick it to hide its lines. **Compare all** shows every number side by side.
+The list on the left has your sessions and backtests.
+
+- A backtest on one dataset opens its charts. One on several datasets opens a **Summary**, with a tab for each dataset. Look at the summary first: a strategy that shines on one dataset and fails on the rest is probably fitted to it.
+- The charts start with all strategies: their trades on the price, their return and their drawdown. Select a strategy on the right to focus on it. That shows only its trades, when it was invested and its details. **All strategies** goes back.
+- The checkboxes hide lines. The tables below have every number and every trade.
 - **vs market** is the return minus the price change over the same period, in percentage points.
 - **Max drawdown** is the worst fall from a previous peak.
 - Scroll on the charts to zoom, drag to move and double-click to see everything. Click a trade to find it on the chart.
