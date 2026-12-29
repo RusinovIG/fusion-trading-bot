@@ -38,7 +38,7 @@ Before trading, the bot checks that your clock is right, that no other orders ar
 
 **"The outcome of an order is unknown."** The connection failed while an order was being sent, and it could not be found afterwards. The API has no order ID of your own to look for, so sending again could buy twice. The strategy stops instead. Check your orders in Fusion, then restart the session. It searches again, books the order if it exists and continues.
 
-**"Session seems to be running already."** The bot crashed or the computer was turned off. Make sure no other copy is running, then delete the lock file named in the message.
+**"Session seems to be running already."** The bot crashed, its terminal was closed or the computer was turned off. Make sure no other copy is running, then delete the lock file named in the message.
 
 **You traded the same pair by hand.** The bot keeps its own books and doesn't notice. If the account no longer holds what the strategy expects, the bot refuses to start.
 

@@ -78,7 +78,7 @@ func New(cfg Config, api API, trader Trader, stateDir string, reports engine.Rep
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	s := &Session{cfg: cfg, api: api, reports: reports, log: log, clock: time.Now, path: filepath.Join(stateDir, engine.Slug(cfg.Name)+".json")}
+	s := &Session{cfg: cfg, api: api, reports: reports, log: log, clock: time.Now, path: statePath(stateDir, cfg.Name)}
 	s.step, _ = market.Duration(cfg.Interval)
 	var err error
 	if s.inst, err = engine.BuildAll(cfg.specs()); err != nil {
@@ -95,6 +95,12 @@ func New(cfg Config, api API, trader Trader, stateDir string, reports engine.Rep
 
 // ReportID is the report this session writes to.
 func (s *Session) ReportID() string { return ReportID(s.cfg.Name) }
+
+func statePath(dir, name string) string { return filepath.Join(dir, engine.Slug(name)+".json") }
+
+// LockPath is the file that exists while the named session runs. It is left
+// behind if the session is killed.
+func LockPath(stateDir, name string) string { return statePath(stateDir, name) + ".lock" }
 
 // Run runs until ctx is cancelled.
 func (s *Session) Run(ctx context.Context) error {
@@ -133,7 +139,7 @@ func (s *Session) Run(ctx context.Context) error {
 
 // lock keeps two processes from running the same session.
 func (s *Session) lock() (func(), error) {
-	p := s.path + ".lock"
+	p := LockPath(filepath.Dir(s.path), s.cfg.Name)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return nil, err
 	}

@@ -19,6 +19,9 @@ import (
 // DefaultPoll is how often a session asks for new candles.
 const DefaultPoll = 15 * time.Second
 
+// DefaultConfig is the config of a session started without naming one.
+const DefaultConfig = "configs/paper.yaml"
+
 // Config describes a session.
 type Config struct {
 	Name       string        `yaml:"name"`

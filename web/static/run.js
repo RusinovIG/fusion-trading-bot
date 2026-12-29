@@ -2,7 +2,7 @@
 
 import { Stack, paintCandles, paintLines } from "./charts.js";
 import { command } from "./forms.js";
-import { api, color, compact, datasetTabs, describe, fill, h, live, main, minute, moment, number, percent, plain, points, price, quote, signed, stale, state, synthetic, tone } from "./util.js";
+import { api, color, compact, datasetTabs, describe, fill, h, live, local, main, minute, moment, number, percent, plain, points, price, quote, signed, stale, state, synthetic, tone } from "./util.js";
 
 let current = null;
 
@@ -106,8 +106,13 @@ class RunView {
     this.stack.setData(this.bars.map(b => b.t), r.barSeconds);
     this.update();
 
+    this.wasStale = stale(r);
+    this.wait();
+  }
+  // wait looks for news later, also when stopped: a session can be continued.
+  wait() {
     clearTimeout(this.timer);
-    if (r.running) this.timer = setTimeout(() => this.refresh(), 5000);
+    if (this.r.kind === "session") this.timer = setTimeout(() => this.refresh(), 5000);
   }
   // focus returns the strategies whose trades are shown.
   focus() { return this.pick === null ? this.list.filter(s => !this.hidden.has(s.i)) : [this.list[this.pick]]; }
@@ -122,7 +127,10 @@ class RunView {
   async refresh() {
     let r = this.r;
     try { r = await api("/api/runs/" + encodeURIComponent(this.id)); } catch (err) { console.error(err); }
-    if (current === this) this.load(r);
+    if (current !== this) return;
+    // Without news the page is left alone, so text on it can be selected.
+    if (r.updatedAt !== this.r.updatedAt || stale(r) !== this.wasStale) this.load(r);
+    else this.wait();
   }
   update() {
     this.header();
@@ -154,16 +162,20 @@ class RunView {
         !modes && fact("Slippage", percent(r.slippage, 2)),
         modes && fact("Status", [status[0].toUpperCase() + status.slice(1), r.running && ` · ${new Date(r.updatedAt).toLocaleTimeString("en-GB")}`], stale(r) && "warn")));
     fill(this.notes,
-      stale(r) && h("p", { class: "warn" }, "This session has stopped updating. Check the terminal it runs in."),
       modes && (!r.running || stale(r)) && this.resume(),
       !this.started && h("p", {}, `Waiting for the first ${r.interval} candle to close. The chart shows the time before the start.`));
   }
 
-  // resume says how to continue a session. A live one gets no command to copy.
+  // resume says why nothing is happening and how to continue the session. A live
+  // one gets no command to copy.
   resume() {
-    const setup = this.setups.find(s => s.id === this.r.id), rest = "It keeps its cash, positions and trades. Candles it missed are added, but the strategies don't trade on them.";
-    return setup ? command(setup.command, "Continue this session in a terminal. " + rest)
-      : h("p", {}, "To continue this session, start it again with the config file it was started with. " + rest);
+    const { r } = this, setup = this.setups.find(s => s.id === r.id), lost = stale(r), at = local(r.updatedAt);
+    return h("div", { class: "notice" + (lost ? " alert" : "") },
+      h("b", {}, lost ? `This session has stopped updating. The last update was on ${at}.` : `This session was stopped on ${at}.`),
+      lost && h("p", {}, "If it still runs in a terminal, leave it: it may be waiting for the connection. If that terminal is closed, the session was cut off and left a lock file behind."),
+      setup ? command(lost ? setup.unlock + "\n" + setup.command : setup.command, lost ? "Only if it no longer runs, remove the lock file and continue:" : "To continue it, run this in a terminal:")
+        : h("p", {}, "To continue it, start it again with the config file it was started with.", lost && " If that fails because of the lock file, the message names the file to delete."),
+      h("p", { class: "sub" }, setup && "The terminal needs your FUSION_API_KEY. ", "The session keeps its cash, positions and trades. Candles it missed are added, but the strategies don't trade on them."));
   }
 
   // values are the numbers beside the strategies: at the crosshair, or the newest.

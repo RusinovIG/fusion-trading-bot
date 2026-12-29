@@ -92,6 +92,12 @@ h2 { font-size: 12.5px; margin: 0; font-weight: 600; }
 .notes { grid-area: notes; }
 .notes:empty { display: none; }
 .notes > * { padding: 7px 14px; margin: 0; }
+.notice { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 9px 14px 11px 11px; border-left: 3px solid var(--tag); }
+.notice p { margin: 0; }
+.notice.alert { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--panel)); }
+.notice.alert b { color: var(--warn); }
+.notice.alert .sub { color: inherit; }
+.notice.alert button { border-color: var(--tag); }
 .charts { grid-area: charts; display: flex; flex-direction: column; }
 .tools { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .tools button, .tabs button { border-color: transparent; color: var(--ink-2); padding: 2px 8px; }
@@ -175,7 +181,7 @@ input:not([type=checkbox]), select {
 .error { color: var(--neg); font-weight: 550; }
 pre { background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 7px 10px; overflow-x: auto; margin: 6px 0 0; font-size: 12px; user-select: all; }
 .command p { margin: 10px 0 0; }
-.notes .command p { margin: 0; }
+.notice .command p { margin: 0; }
 .command > div { display: flex; gap: 8px; align-items: flex-start; }
 .command pre { flex: 1; min-width: 0; }
 .command button { margin-top: 6px; padding: 6px 12px; }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -18,10 +19,11 @@ type setup struct {
 	Pair     string `json:"pair"`
 	Interval string `json:"interval"`
 	Command  string `json:"command"`
+	Unlock   string `json:"unlock"`
 }
 
 func (s *Server) describe(c session.Config, path string) setup {
-	return setup{ID: session.ReportID(c.Name), Name: c.Name, Pair: c.Pair, Interval: c.Interval, Command: s.Command(path)}
+	return setup{ID: session.ReportID(c.Name), Name: c.Name, Pair: c.Pair, Interval: c.Interval, Command: s.Command(path), Unlock: s.Unlock(c.Name)}
 }
 
 // setups lists the paper sessions in the config folder, and those that were
@@ -51,8 +53,9 @@ func (s *Server) setups() ([]setup, error) {
 		return nil, err
 	}
 	for _, f := range started {
-		if r, err := s.Reports.Load(strings.TrimSuffix(filepath.Base(f), ".json")); err == nil && r.Config != "" {
-			add(r.Config, r.ID)
+		if r, err := s.Reports.Load(strings.TrimSuffix(filepath.Base(f), ".json")); err == nil {
+			// The first reports didn't name their config. It may be the default one.
+			add(cmp.Or(r.Config, session.DefaultConfig), r.ID)
 		}
 	}
 	return out, nil

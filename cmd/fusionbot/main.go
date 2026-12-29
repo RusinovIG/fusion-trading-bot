@@ -244,6 +244,7 @@ func (a *app) dashboard(ctx context.Context, addr string) error {
 	}
 	srv := web.New(addr, (&web.Server{
 		Store: a.store(), Reports: a.reports(), Log: a.log, Configs: a.configs, Command: a.sessionCommand,
+		Unlock: func(name string) string { return "rm -f " + shellQuote(session.LockPath(a.stateDir, name)) },
 	}).Handler())
 	go func() {
 		<-ctx.Done()
@@ -284,7 +285,7 @@ func shellQuote(s string) string {
 }
 
 func runSession(ctx context.Context, a *app, args []string) error {
-	path := a.flags.String("config", "configs/paper.yaml", "session to run")
+	path := a.flags.String("config", session.DefaultConfig, "session to run")
 	addr := a.flags.String("addr", "127.0.0.1:8080", `dashboard address, "" for none`)
 	allow := a.flags.Bool("live", false, "allow strategies with mode: live to trade with real money")
 	if err := a.parse(args); err != nil {

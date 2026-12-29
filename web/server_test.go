@@ -26,7 +26,7 @@ func TestServer(t *testing.T) {
 	configs := t.TempDir()
 	reports := engine.Reports{Dir: t.TempDir()}
 	h := (&Server{Store: st, Reports: reports, Log: slog.New(slog.DiscardHandler),
-		Configs: configs, Command: func(p string) string { return "run " + p }}).Handler()
+		Configs: configs, Command: func(p string) string { return "run " + p }, Unlock: func(n string) string { return "unlock " + n }}).Handler()
 	call := func(method, path, body string, header ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:8080"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -89,7 +89,7 @@ func TestServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if b := call("GET", "/api/sessions", "").Body.String(); !strings.Contains(b, "run "+filepath.Join(elsewhere, "Other.yaml")) || strings.Contains(b, "Real") || !strings.Contains(b, s.ID) {
+	if b := call("GET", "/api/sessions", "").Body.String(); !strings.Contains(b, "run "+filepath.Join(elsewhere, "Other.yaml")) || !strings.Contains(b, "unlock Other") || strings.Contains(b, "Real") || !strings.Contains(b, s.ID) {
 		t.Errorf("sessions: %s", b)
 	}
 
