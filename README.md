@@ -48,7 +48,7 @@ Open the dashboard and choose **New session**. It saves a config and shows the c
 
 This runs several strategies side by side on new candles as they close. Each has its own cash, and fills are simulated from the live order book. The dashboard updates while it runs.
 
-Stop a session with Ctrl+C. To continue it, run the same command again: a stopped session shows it in the dashboard. If the session was cut off, for example by closing its terminal, the dashboard also shows how to remove the lock file that stays behind. Everything is saved in `state/`, so it keeps its cash, positions and trades. Candles it missed are added to the results, but the strategies don't trade on them. If you change the strategies, pair, interval or cash, give the session a new name.
+Stop a session with Ctrl+C or by closing its terminal. To continue it, run the same command again: a stopped session shows it in the dashboard. If the session was cut off, for example by a power failure, the dashboard also shows how to remove the lock file that stays behind. Everything is saved in `state/`, so it keeps its cash, positions and trades. Candles it missed are added to the results, but the strategies don't trade on them. If you change the strategies, pair, interval or cash, give the session a new name.
 
 One strategy per session can trade with real money while the others run on paper next to it. Read [docs/live-trading.md](docs/live-trading.md) first.
 

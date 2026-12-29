@@ -69,7 +69,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", name, usage)
 		os.Exit(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := untilStopped()
 	defer stop()
 	a := &app{flags: flag.NewFlagSet(name, flag.ExitOnError), log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	a.flags.StringVar(&a.data, "data", "data", "folder for candles")
@@ -81,6 +81,19 @@ func main() {
 		stop()
 		os.Exit(1)
 	}
+}
+
+// untilStopped returns a context that ends with Ctrl+C, a request to terminate,
+// or the terminal being closed, so that a session can always finish cleanly.
+func untilStopped() (context.Context, context.CancelFunc) {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // nohup asks to go on without the terminal
+		signals = append(signals, syscall.SIGHUP)
+	}
+	// Whatever reads the output, for example tee, may be gone first. Writing to it
+	// must not kill the program before it has finished.
+	signal.Ignore(syscall.SIGPIPE)
+	return signal.NotifyContext(context.Background(), signals...)
 }
 
 func (a *app) store() market.Store     { return market.Store{Dir: a.data} }

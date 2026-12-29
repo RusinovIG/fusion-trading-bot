@@ -172,7 +172,7 @@ class RunView {
     const { r } = this, setup = this.setups.find(s => s.id === r.id), lost = stale(r), at = local(r.updatedAt);
     return h("div", { class: "notice" + (lost ? " alert" : "") },
       h("b", {}, lost ? `This session has stopped updating. The last update was on ${at}.` : `This session was stopped on ${at}.`),
-      lost && h("p", {}, "If it still runs in a terminal, leave it: it may be waiting for the connection. If that terminal is closed, the session was cut off and left a lock file behind."),
+      lost && h("p", {}, "If it still runs in a terminal, leave it: it may be waiting for the connection. If not, it was cut off, for example by a crash or a restart of the computer, and left a lock file behind."),
       setup ? command(lost ? setup.unlock + "\n" + setup.command : setup.command, lost ? "Only if it no longer runs, remove the lock file and continue:" : "To continue it, run this in a terminal:")
         : h("p", {}, "To continue it, start it again with the config file it was started with.", lost && " If that fails because of the lock file, the message names the file to delete."),
       h("p", { class: "sub" }, setup && "The terminal needs your FUSION_API_KEY. ", "The session keeps its cash, positions and trades. Candles it missed are added, but the strategies don't trade on them."));
