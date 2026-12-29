@@ -74,15 +74,15 @@ class RunView {
       label: "Price, return and drawdown over time. Use the arrow keys to read values, plus and minus to zoom, Escape to see everything. The tables below have the numbers.",
       onHover: () => this.legends(), onRange: () => this.toolbar(),
     });
-    this.quote = h("section", { class: "quote" });
+    this.quote = h("section", { class: "card quote" });
     this.notes = h("section", { class: "notes" });
-    this.tools = h("div", { class: "tools", role: "group", "aria-label": "Visible period" });
+    this.tools = h("div", { class: "tools" });
     this.side = h("section", { class: "side", "aria-label": "Strategies" });
-    this.tabs = h("div", { class: "tabs", role: "tablist" });
+    this.tabs = h("div", { class: "segments", role: "tablist" });
     this.table = h("div");
     this.el = h("div", { class: "run" }, datasetTabs(group, id), this.quote, this.notes,
       h("section", { class: "charts", "aria-label": "Charts" }, this.tools, this.stack.el), this.side,
-      h("section", { class: "book" }, this.tabs, this.table));
+      h("section", { class: "card book" }, h("div", { class: "tabs" }, this.tabs), this.table));
   }
 
   // load shows a report. A running session calls it again with newer data, which
@@ -101,8 +101,6 @@ class RunView {
       };
     });
     document.title = `${r.pair} · ${r.name}`;
-    // Just enough room for the results leaves the most for the charts.
-    this.el.style.setProperty("--book", clamp(66 + 27 * this.list.length, 172, 224) + "px");
     this.stack.setData(this.bars.map(b => b.t), r.barSeconds);
     this.update();
 
@@ -146,13 +144,14 @@ class RunView {
     const fact = (name, value, cls) => h("div", {}, h("dt", {}, name), h("dd", { class: cls }, value));
     const period = bars.slice(r.lead), status = state(r);
     fill(this.quote,
-      h("div", {},
-        h("h1", {}, r.pair, h("span", { class: "tag" }, r.interval), modes && (this.list.some(s => s.mode === "live") ? live() : h("span", { class: "tag" }, "Paper")), r.synthetic && synthetic()),
-        h("p", { class: "sub" }, r.name, r.description && ` · ${r.description}`)),
-      last && h("span", { class: "last " + tone(r.market) }, price(last.c)),
+      h("header", {},
+        h("div", {},
+          h("h1", {}, r.pair, h("span", { class: "tag" }, r.interval), modes && (this.list.some(s => s.mode === "live") ? live() : h("span", { class: "tag" }, "Paper")), r.synthetic && synthetic(),
+            modes && h("span", { class: "tag" }, h("span", { class: "dot " + status }), status[0].toUpperCase() + status.slice(1))),
+          h("p", { class: "sub" }, r.name, r.description && ` · ${r.description}`)),
+        last && h("div", { class: "last" }, price(last.c), this.started && [h("span", { class: "change " + tone(r.market) }, signed(r.market, 2)), h("span", { class: "sub" }, modes ? "since the start" : "over the period")])),
       h("dl", {},
         this.started && [
-          fact(modes ? "Since start" : "Market", signed(r.market, 2), tone(r.market)),
           fact("High", price(Math.max(...period.map(b => b.h)))),
           fact("Low", price(Math.min(...period.map(b => b.l)))),
           fact("Period", `${moment(r.from, r.barSeconds)} – ${moment(r.to, r.barSeconds)}`),
@@ -160,10 +159,10 @@ class RunView {
         ],
         fact("Fee", percent(r.fee, 2)),
         !modes && fact("Slippage", percent(r.slippage, 2)),
-        modes && fact("Status", [status[0].toUpperCase() + status.slice(1), r.running && ` · ${new Date(r.updatedAt).toLocaleTimeString("en-GB")}`], stale(r) && "warn")));
+        modes && fact("Last update", r.running && !stale(r) ? new Date(r.updatedAt).toLocaleTimeString("en-GB") : local(r.updatedAt), stale(r) && "warn")));
     fill(this.notes,
       modes && (!r.running || stale(r)) && this.resume(),
-      !this.started && h("p", {}, `Waiting for the first ${r.interval} candle to close. The chart shows the time before the start.`));
+      !this.started && h("p", { class: "card" }, `Waiting for the first ${r.interval} candle to close. The chart shows the time before the start.`));
   }
 
   // resume says why nothing is happening and how to continue the session. A live
@@ -213,13 +212,16 @@ class RunView {
     if (!n) return;
     const days = n * r.barSeconds / 86400, all = a <= 0 && b >= n;
     const button = (name, on, click) => h("button", { type: "button", "aria-pressed": String(on), onclick: click }, name);
-    fill(this.tools,
+    fill(this.tools, h("div", { class: "segments", role: "group", "aria-label": "Visible period" },
       ranges.filter(([, d]) => d < days * 0.95 && d * 86400 / r.barSeconds >= 8).map(([name, d]) => {
         const bars = d * 86400 / r.barSeconds, room = stack.margin(bars);
         return button(name, !all && b >= n && Math.abs(b - a - bars - room) < 1, () => stack.setRange(n - bars, n + room));
       }),
-      button("All", all, () => stack.showAll()),
-      h("span", { class: "sub" }, "Scroll to zoom, drag to move, double-click to reset. Times in UTC."));
+      button("All", all, () => stack.showAll())),
+      h("div", { class: "segments", role: "group", "aria-label": "Zoom" },
+        h("button", { type: "button", "aria-label": "Zoom out", onclick: () => stack.zoom(1.6) }, "−"),
+        h("button", { type: "button", "aria-label": "Zoom in", onclick: () => stack.zoom(1 / 1.6) }, "+")),
+      h("span", { class: "sub" }, `Drag to move, pinch or ${navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"} + scroll to zoom. Times in UTC.`));
   }
 
   // row is a strategy, or the market. Those in the list beside the charts have a
@@ -234,7 +236,7 @@ class RunView {
       cells);
   }
   sidebar() {
-    const { r, list } = this, s = list[this.pick], q = quote(r), top = this.side.scrollTop;
+    const { r, list } = this, s = list[this.pick], q = quote(r);
     this.cells = [];
     const cell = (values, show, toned) => { const el = h("td"); this.cells.push({ el, values, show, toned }); return el; };
     this.when = h("span", { class: "sub" });
@@ -244,20 +246,19 @@ class RunView {
       ["Position", s.position > 0 ? `${plain(s.position, 6)} ${r.pair.split("-")[0]}` : "None"],
       ...columns.map(c => { const v = c.get(s, r); return [c.name, c.show(v), c.tone && tone(v), c.title]; }),
     ];
-    fill(this.side,
-      h("h2", {}, "Strategies", this.when),
+    fill(this.side, h("section", { class: "card" },
+      h("header", {}, h("h2", {}, "Strategies"), this.when),
       h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Return"), h("th", {}, "Drawdown"))),
         h("tbody", {},
           h("tr", { class: "pick", "aria-selected": String(this.pick === null), onclick: () => this.choose(null) },
             h("td", { colSpan: 3 }, h("div", { class: "name" }, h("span", { class: "space" }), h("button", { type: "button" }, "All strategies")))),
           list.map(x => this.row(x, [cell(x.returns, v => signed(v), true), cell(x.drops, v => percent(v))], { list: true })),
           this.row({}, [cell(this.market.values, v => signed(v), true), h("td")], { name: "Market, no costs", list: true }))),
-      !s && h("p", { class: "sub" }, "The values follow the crosshair. Select a strategy to focus on it: its trades, when it was invested and its details. The checkboxes hide lines."),
-      s && [h("h2", {}, s.label), s.status && h("p", { class: s.halted ? "neg" : "warn" }, s.status),
+      !s && h("p", { class: "sub" }, "The values follow the crosshair. Select a strategy to focus on it: its trades, when it was invested and its details. The checkboxes hide lines.")),
+      s && h("section", { class: "card" }, h("header", {}, h("h2", {}, s.label), h("span", { class: "sub" }, "Full period")), s.status && h("p", { class: s.halted ? "neg" : "warn" }, s.status),
         h("dl", { class: "stats" }, facts.flatMap(([name, v, cls, title]) => [h("dt", { title }, name), h("dd", { class: cls }, v)]),
-          Object.entries(s.params ?? {}).flatMap(([k, v]) => [h("dt", {}, k.replaceAll("_", " ")), h("dd", {}, String(v))]))]);
+          Object.entries(s.params ?? {}).flatMap(([k, v]) => [h("dt", {}, k.replaceAll("_", " ")), h("dd", {}, String(v))]))));
     this.values();
-    this.side.scrollTop = top;
   }
 
   book() {
@@ -275,11 +276,16 @@ class RunView {
     return [
       h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}, "Time"), every && h("th", { class: "left" }, "Strategy"), h("th", { class: "left" }, "Side"), ["Price", "Quantity", `Amount, ${q}`, `Fee, ${q}`, `Profit, ${q}`].map(t => h("th", {}, t)), h("th", { class: "left" }, "Reason"))),
-        h("tbody", {}, shown.map(t => h("tr", { class: "pick", title: "Show on the chart", onclick: () => this.stack.center(t.i) },
+        h("tbody", {}, shown.map(t => h("tr", { class: "pick", title: "Show on the chart", onclick: () => this.locate(t.i) },
           h("td", {}, minute(t.t)), every && h("td", { class: "left" }, h("div", { class: "name" }, h("span", { class: "key", style: { background: color(t.s.i) } }), t.s.label)), h("td", { class: "left" }, t.side === "Buy" ? "▲ Buy" : "▼ Sell"), h("td", {}, price(t.price)), h("td", {}, plain(t.qty, 6)), h("td", {}, plain(t.amount)), h("td", {}, plain(t.fee)),
           h("td", { class: t.side === "Sell" && tone(t.pnl) }, t.side === "Sell" ? plain(t.pnl) : "–"), h("td", { class: "left" }, t.reason))))),
       rows.length > shown.length && h("p", { class: "empty" }, h("button", { type: "button", onclick: () => { this.all = true; this.book(); } }, `Show all ${number(rows.length, 0)} trades`)),
     ];
+  }
+  // locate shows a candle on the charts, which may be out of view.
+  locate(i) {
+    this.stack.center(i);
+    this.tools.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
   compare() {
     const { r, sort } = this, rows = [...this.list];

@@ -61,7 +61,7 @@ The list on the left has your sessions and backtests.
 - The list on the right is also the legend of the charts. Its values follow the crosshair, and its checkboxes hide lines. The tables below have the results of the full period and every trade.
 - **vs market** is the return minus the price change over the same period, in percentage points.
 - **Max drawdown** is the worst fall from a previous peak.
-- Scroll on the charts to zoom, drag to move and double-click to see everything. Click a trade to find it on the chart.
+- Drag the charts to move them. Zoom with the buttons, a pinch, or ⌘ or Ctrl while scrolling. Double-click to see everything. Click a trade to find it on the chart.
 - With the keyboard: arrow keys read values, `+` and `-` zoom, `Escape` resets.
 
 The dashboard has no login. It only listens on your own computer, never sees API keys and can't trade.

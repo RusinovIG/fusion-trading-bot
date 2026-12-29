@@ -34,5 +34,5 @@ export function showSuite(group) {
     h("h1", {}, group[0].name, group.some(r => r.synthetic) && synthetic()),
     h("p", { class: "sub" }, `${group[0].strategies.length} strategies on ${group.length} datasets, ${local(group[0].createdAt)}. Select a dataset to see charts and trades.`),
     card,
-    h("p", { class: "sub", style: { marginTop: "12px" } }, "A strategy that only does well on one dataset has probably been fitted to it."))));
+    h("p", { class: "sub gap" }, "A strategy that only does well on one dataset has probably been fitted to it."))));
 }

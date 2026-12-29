@@ -1,7 +1,7 @@
 // A stack of charts on one canvas that share a time axis, a visible range and a
 // crosshair. No dependencies.
 
-const AXIS = 76, FOOT = 22, GAP = 10, MIN_BARS = 8;
+const AXIS = 84, LEFT = 20, FOOT = 34, GAP = 20, MIN_BARS = 8;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export class Stack {
@@ -99,12 +99,12 @@ export class Stack {
     c.addEventListener("blur", () => this.setHover(null));
     c.addEventListener("dblclick", () => this.showAll());
     c.addEventListener("wheel", e => {
-      // Where the page itself scrolls, zoom needs Ctrl or a pinch.
-      const scrolls = document.documentElement.scrollHeight > innerHeight + 1;
-      if (scrolls && !e.ctrlKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) return;
+      // Scrolling moves the page, so zoom needs a key or a pinch, which sets ctrlKey.
+      const zooms = e.ctrlKey || e.metaKey;
+      if (!zooms && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) return;
       e.preventDefault();
       const unit = e.deltaMode ? 20 : 1;
-      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      if (!zooms) {
         const shift = e.deltaX * unit / this.w * (this.range[1] - this.range[0]);
         this.setRange(this.range[0] + shift, this.range[1] + shift);
       } else {
@@ -125,9 +125,9 @@ export class Stack {
     });
   }
 
-  at(x) { return this.range[0] + x / this.w * (this.range[1] - this.range[0]); }
+  at(x) { return this.range[0] + (x - LEFT) / this.w * (this.range[1] - this.range[0]); }
   index(x) { const [a, b] = this.visible(); return clamp(Math.floor(this.at(x)), a, b); }
-  x(i) { return (i + 0.5 - this.range[0]) / (this.range[1] - this.range[0]) * this.w; }
+  x(i) { return LEFT + (i + 0.5 - this.range[0]) / (this.range[1] - this.range[0]) * this.w; }
   slot() { return this.w / (this.range[1] - this.range[0]); }
   visible() { return [Math.max(0, Math.floor(this.range[0])), Math.min(this.times.length - 1, Math.ceil(this.range[1]) - 1)]; }
   css(name) {
@@ -149,37 +149,31 @@ export class Stack {
     const ctx = c.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.font = "11.5px system-ui, -apple-system, sans-serif";
-    this.w = Math.max(50, W - AXIS);
-    const [a, b] = this.visible(), space = H - FOOT - GAP * (this.panes.length - 1), total = this.panes.reduce((s, p) => s + p.weight, 0);
+    ctx.font = "12px Inter, system-ui, -apple-system, sans-serif";
+    this.w = Math.max(50, W - LEFT - AXIS);
+    this.right = LEFT + this.w;
+    const [a, b] = this.visible(), space = H - GAP * (this.panes.length - 1), total = this.panes.reduce((s, p) => s + p.weight, 0);
     const ticks = this.times.length ? this.ticks(a, b) : [];
     let top = 0;
     for (const p of this.panes) {
-      // A title bar, the chart, and a gap before the next one. top and h are the chart's.
-      const bar = Math.min((p.legend.offsetHeight || 18) + 8, space / this.panes.length / 2), all = Math.round(space * p.weight / total);
-      Object.assign(p, { top: top + bar, h: all - bar });
-      p.legend.style.top = top + 4 + "px";
-      ctx.fillStyle = this.css("--raise");
-      ctx.fillRect(0, top, W, bar);
+      // A card with a title, the chart and its times. top and h are the chart's.
+      const bar = Math.min((p.legend.offsetHeight || 22) + 24, space / this.panes.length / 2), all = Math.round(space * p.weight / total);
+      Object.assign(p, { top: top + bar, h: all - bar - FOOT });
+      p.legend.style.top = top + 14 + "px";
+      ctx.fillStyle = this.css("--panel");
+      ctx.strokeStyle = this.css("--line");
+      ctx.lineWidth = 1;
+      box(ctx, 0.5, top + 0.5, W - 1, all - 1, 14);
+      ctx.stroke();
       if (this.times.length) this.pane(p, ctx, a, b, ticks);
-      top += all;
-      ctx.fillStyle = this.css("--line");
-      ctx.fillRect(this.w, p.top, 1, p.h);
-      ctx.fillRect(0, top - 1, W, 1);
-      if (p === this.panes.at(-1)) break;
-      ctx.fillStyle = this.css("--bg");
-      ctx.fillRect(0, top, W, GAP);
-      top += GAP;
-      ctx.fillStyle = this.css("--line");
-      ctx.fillRect(0, top - 1, W, 1);
+      ctx.textAlign = "center";
+      for (const t of ticks) {
+        ctx.fillStyle = this.css(t.strong ? "--ink" : "--ink-2");
+        ctx.fillText(t.text, clamp(this.x(t.i), LEFT + 14, this.right - 14), p.top + p.h + FOOT / 2);
+      }
+      top += all + GAP;
     }
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const t of ticks) {
-      ctx.fillStyle = this.css(t.strong ? "--ink" : "--ink-2");
-      ctx.fillText(t.text, clamp(this.x(t.i), 14, this.w - 14), H - FOOT / 2);
-    }
-    if (this.hover !== null && this.times.length) this.cross(ctx, W, H);
+    if (this.hover !== null && this.times.length) this.cross(ctx);
   }
   pane(p, ctx, a, b, ticks) {
     let [lo, hi] = p.extent(a, b);
@@ -196,14 +190,14 @@ export class Stack {
     for (let k = Math.ceil(bottom / step); k * step <= top; k++) {
       const v = k * step || 0, y = Math.round(p.y(v));
       ctx.fillStyle = this.css(k === 0 ? "--tag" : "--grid");
-      ctx.fillRect(0, y, this.w, 1);
-      if (tags.some(t => Math.abs(t.at - y) < 15)) continue; // the tag would cover it
+      ctx.fillRect(LEFT, y, this.w, 1);
+      if (tags.some(t => Math.abs(t.at - y) < 18)) continue; // the tag would cover it
       ctx.fillStyle = this.css("--ink-2");
-      ctx.fillText(p.format(v, step), this.w + 8, y);
+      ctx.fillText(p.format(v, step), this.right + 10, y);
     }
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, p.top, this.w, p.h);
+    ctx.rect(LEFT, p.top, this.w, p.h);
     ctx.clip();
     p.paint(p, ctx, a, b);
     ctx.restore();
@@ -211,37 +205,38 @@ export class Stack {
   }
   // Tags label the newest visible values on the axis, moved apart if they overlap.
   placeTags(p, tags) {
-    const gap = 17, lo = p.top + 9, hi = p.top + p.h - 10;
+    const gap = 21, lo = p.top + 10, hi = p.top + p.h - 10;
     const items = tags.map(t => ({ ...t, y: clamp(p.y(t.value), lo, hi) })).sort((s, t) => s.y - t.y);
-    if (items.length * gap > p.h * 0.7) return []; // the scale matters more
+    if (items.length * gap > p.h * 0.6) return []; // the scale matters more
     items.forEach((t, i) => { t.at = Math.max(t.y, i ? items[i - 1].at + gap : lo); });
     for (let i = items.length - 1, limit = hi; i >= 0; i--) { items[i].at = Math.min(items[i].at, limit); limit = items[i].at - gap; }
     return items;
   }
   tag(ctx, y, text, fill) {
     ctx.fillStyle = fill;
-    ctx.fillRect(this.w + 1, Math.round(y) - 8, AXIS - 1, 16);
+    box(ctx, this.right + 3, Math.round(y) - 10, AXIS - 15, 20, 5);
     ctx.fillStyle = readable(fill);
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(text, this.w + 8, y);
+    ctx.fillText(text, this.right + 10, y);
   }
-  cross(ctx, W, H) {
+  cross(ctx) {
     const x = Math.round(this.x(this.hover));
     ctx.strokeStyle = this.css("--ink-2");
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     for (const q of this.panes) line(ctx, x + 0.5, q.top, x + 0.5, q.top + q.h);
     const p = this.hoverY !== null && this.panes.find(q => this.hoverY >= q.top && this.hoverY < q.top + q.h);
-    if (p) line(ctx, 0, Math.round(this.hoverY) + 0.5, this.w, Math.round(this.hoverY) + 0.5);
+    if (p) line(ctx, LEFT, Math.round(this.hoverY) + 0.5, this.right, Math.round(this.hoverY) + 0.5);
     ctx.setLineDash([]);
     if (p) this.tag(ctx, this.hoverY, p.exact(p.value(this.hoverY)), this.css("--tag"));
-    const text = this.stamp(this.times[this.hover]), w = ctx.measureText(text).width + 14, left = clamp(x - w / 2, 0, this.w - w);
+    const text = this.stamp(this.times[this.hover]), w = ctx.measureText(text).width + 20, left = clamp(x - w / 2, LEFT, this.right - w);
+    const below = p || this.panes.at(-1), y = below.top + below.h + FOOT / 2;
     ctx.fillStyle = this.css("--tag");
-    ctx.fillRect(left, H - FOOT + 2, w, FOOT - 4);
+    box(ctx, left, y - 11, w, 22, 5);
     ctx.fillStyle = readable(this.css("--tag"));
     ctx.textAlign = "left";
-    ctx.fillText(text, left + 7, H - FOOT / 2);
+    ctx.fillText(text, left + 10, y);
   }
 
   // ticks are candles at which a round period begins: a month, a day, an hour.
@@ -280,6 +275,7 @@ const every = size => ({ size, key: t => Math.floor(t / size) });
 const months = n => ({ size: n * 30 * DAY, key: t => { const d = new Date(t * 1000); return Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / n); } });
 const units = [...[300, 900, 1800, 3600, 7200, 14400, 21600, 43200, DAY, 2 * DAY, 4 * DAY, 7 * DAY, 14 * DAY].map(every), ...[1, 2, 3, 6, 12, 24, 60].map(months)];
 
+const box = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); };
 const line = (ctx, x0, y0, x1, y1) => { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); };
 
 function niceStep(raw) {
@@ -299,7 +295,7 @@ export function paintLines(stack, p, ctx, a, b, series) {
   ctx.lineJoin = "round";
   for (const s of [...series].sort((x, y) => !!x.on - !!y.on)) {
     ctx.strokeStyle = stack.css(s.stroke);
-    ctx.lineWidth = s.on ? 2.25 : 1.4;
+    ctx.lineWidth = s.on ? 2.5 : 1.75;
     ctx.globalAlpha = s.dim ? 0.4 : 1;
     ctx.setLineDash(s.dash ? [4, 3] : []);
     ctx.beginPath();

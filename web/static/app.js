@@ -21,18 +21,18 @@ async function sidebar() {
   setups = configs;
   const at = parse(), here = (page, id) => at.page === page && at.id === id && "page";
   const item = (page, id, name, ...detail) => h("a", { href: `#/${page}/${id}`, title: name, "aria-current": here(page, id) }, h("b", {}, name), h("small", {}, detail));
-  const heading = (name, page) => h("header", {}, h("h2", {}, name), h("a", { class: "button", href: "#/new/" + page, "aria-label": "New " + page, "aria-current": here("new", page) }, "+ New"));
+  const list = (name, page, empty, ...items) => h("section", {},
+    h("header", {}, h("h2", {}, name), h("a", { class: "button", href: "#/new/" + page, "aria-label": "New " + page, "aria-current": here("new", page) }, "+ New")),
+    items.flat().length ? h("div", { class: "items" }, items) : h("p", {}, empty));
   const sessions = runs.filter(r => r.kind === "session"), waiting = setups.filter(s => !runs.some(r => r.id === s.id));
   const suites = Object.values(Object.groupBy(runs.filter(r => r.kind === "backtest"), r => r.suite));
   fill(nav,
-    heading("Sessions", "session"),
-    !sessions.length && !waiting.length && h("p", {}, "Compare strategies on live prices."),
-    waiting.map(s => item("session", s.id, s.name, h("span", { class: "dot not" }), `${s.pair} ${s.interval} · not started`)),
-    sessions.map(r => item("session", r.id, r.name, h("span", { class: "dot " + state(r) }),
-      `${r.pair} ${r.interval} · ${r.strategies.some(s => s.mode === "live") ? "live, " : ""}${state(r)}`)),
-    heading("Backtests", "backtest"),
-    !suites.length && h("p", {}, "Compare strategies on historical prices."),
-    suites.map(g => item("backtest", g[0].suite, g[0].name, `${g.length > 1 ? g.length + " datasets" : g[0].pair + " " + g[0].interval} · ${local(g[0].createdAt)}`)));
+    list("Sessions", "session", "Compare strategies on live prices.",
+      waiting.map(s => item("session", s.id, s.name, h("span", { class: "dot not" }), `${s.pair} ${s.interval} · not started`)),
+      sessions.map(r => item("session", r.id, r.name, h("span", { class: "dot " + state(r) }),
+        `${r.pair} ${r.interval} · ${r.strategies.some(s => s.mode === "live") ? "live, " : ""}${state(r)}`))),
+    list("Backtests", "backtest", "Compare strategies on historical prices.",
+      suites.map(g => item("backtest", g[0].suite, g[0].name, `${g.length > 1 ? g.length + " datasets" : g[0].pair + " " + g[0].interval} · ${local(g[0].createdAt)}`))));
   return runs;
 }
 
@@ -67,8 +67,8 @@ async function route() {
 
 function setTheme(name) {
   document.documentElement.dataset.theme = name;
-  theme.textContent = name === "dark" ? "Light" : "Dark";
-  theme.setAttribute("aria-label", `Switch to the ${name === "dark" ? "light" : "dark"} theme`);
+  theme.title = `Switch to the ${name === "dark" ? "light" : "dark"} theme`;
+  theme.setAttribute("aria-label", theme.title);
 }
 theme.addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";

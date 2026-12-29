@@ -81,7 +81,7 @@ export async function showForm() {
     },
       panel("Data", null,
         checks.map(({ d, input }) => h("label", { class: "check" }, input, h("span", {}, `${d.pair} ${d.interval}`, d.synthetic && synthetic(), " ", h("span", { class: "sub" }, `${day(d.from)} to ${day(d.to)}, ${number(d.bars, 0)} candles`)))),
-        h("div", { class: "grid", style: { marginTop: "10px" } }, f.from.el, f.to.el)),
+        h("div", { class: "grid gap" }, f.from.el, f.to.el)),
       picker.el,
       panel("Settings", null, h("div", { class: "grid" }, f.name.el, f.cash.el, f.fee.el, f.slip.el)),
       h("div", { class: "actions" }, submit), error));
@@ -125,7 +125,7 @@ export async function showSessionForm() {
     },
       panel("Market", null, h("datalist", { id: "pairs" }, pairs.map(p => h("option", { value: p }))),
         h("div", { class: "grid" }, f.name.el, f.pair.el, h("label", { class: "field" }, "Candle size", interval), f.cash.el),
-        h("p", { class: "sub", style: { marginTop: "10px" } }, "Strategies decide once per candle. On short candles they trade more often and pay more fees.")),
+        h("p", { class: "sub gap" }, "Strategies decide once per candle. On short candles they trade more often and pay more fees.")),
       picker.el, h("div", { class: "actions" }, submit), error));
 }
 
@@ -152,5 +152,5 @@ export function showStart(s) {
       h("p", {}, "You need a Fusion API key. Create one on the Fusion tab of ", h("a", { href: "https://app.bitpanda.com/my-account/apikey", target: "_blank", rel: "noreferrer" }, "your Bitpanda account"), ". The Read scope is enough. The dashboard never sees the key."),
       command("read -rs FUSION_API_KEY && export FUSION_API_KEY", "1. Paste the key and press Enter. Nothing is shown while you paste."),
       command(s.command, "2. Start the session. It runs until you press Ctrl+C or close the terminal.")),
-    h("p", { class: "sub", role: "status", style: { marginTop: "12px" } }, "Waiting for the session. This page opens it as soon as it runs."));
+    h("p", { class: "sub gap", role: "status" }, "Waiting for the session. This page opens it as soon as it runs."));
 }
