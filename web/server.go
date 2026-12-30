@@ -33,6 +33,7 @@ type Server struct {
 
 	Configs string                   // folder for new session configs
 	Command func(path string) string // shell command that starts a session
+	Unlock  func(name string) string // shell command that lets a killed session start again
 
 	busy sync.Mutex
 }

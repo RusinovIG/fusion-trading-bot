@@ -1,175 +1,281 @@
-// Charts on canvas, without dependencies. A Group holds what its charts share:
-// the visible range of candles and the crosshair.
+// A stack of charts on one canvas that share a time axis, a visible range and a
+// crosshair. No dependencies.
 
-const LEFT = 58, TOP = 8, BOTTOM = 22;
-const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const AXIS = 84, LEFT = 20, FOOT = 34, GAP = 20, MIN_BARS = 8;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-export const color = i => `var(--s${i + 1})`;
-
-export class Group {
-  constructor(times, onHover) {
-    this.times = times;
-    this.range = [0, Math.max(0, times.length - 1)];
-    this.hover = null;
-    this.drag = null;
-    this.charts = [];
-    this.onHover = onHover;
-    this.onRange = () => {};
+export class Stack {
+  // panes: [{ weight, extent(a, b), paint(pane, ctx, a, b), format(v, step), exact(v),
+  // tags(b), legend, limit }]. limit is the largest value that makes sense.
+  // format labels the axis, exact a single value.
+  // legend is an element for the title bar above its pane.
+  constructor(panes, { label, onHover, onRange }) {
+    Object.assign(this, { panes, onHover, onRange, times: [], barSeconds: 60, range: [0, 1], hover: null });
+    const c = this.canvas = document.createElement("canvas");
+    c.tabIndex = 0;
+    c.setAttribute("role", "img");
+    c.setAttribute("aria-label", label);
+    this.el = document.createElement("div");
+    this.el.className = "stack";
+    this.el.append(c, ...panes.map(p => p.legend));
     this.resize = new ResizeObserver(() => this.draw());
-    this.scheme = matchMedia("(prefers-color-scheme: dark)");
-    this.redraw = () => this.draw();
-    this.scheme.addEventListener("change", this.redraw);
+    this.resize.observe(this.el);
+    this.theme = new MutationObserver(() => { this.palette = null; this.draw(); });
+    this.theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    this.listen();
   }
   destroy() {
     this.resize.disconnect();
-    this.scheme.removeEventListener("change", this.redraw);
+    this.theme.disconnect();
+    cancelAnimationFrame(this.frame);
   }
+
+  // setData keeps the visible range. If it reached the newest candle, it follows.
+  setData(times, barSeconds) {
+    const before = this.times.length, grown = times.length - before;
+    const all = !before || (this.range[0] <= 0 && this.range[1] >= before), follow = this.range[1] >= before;
+    this.times = times;
+    this.barSeconds = barSeconds;
+    if (all) this.showAll();
+    else if (follow) this.setRange(this.range[0] + grown, this.range[1] + grown);
+    else this.setRange(...this.range);
+  }
+  showAll() { this.setRange(0, this.times.length + this.margin(this.times.length)); }
+  margin(bars) { return Math.max(1, bars * 0.02); }
   setRange(a, b) {
-    const last = this.times.length - 1;
-    this.range = [clamp(Math.min(a, b), 0, last), clamp(Math.max(a, b), 0, last)];
+    const n = this.times.length, room = this.margin(b - a);
+    const size = clamp(b - a, Math.min(MIN_BARS, n), n + this.margin(n));
+    b = clamp(a + size, size, Math.max(size, n + room));
+    this.range = [b - size, b];
     this.draw();
-    this.onRange();
+    this.onRange?.();
   }
-  setHover(i, event) {
+  zoom(factor, at = this.range[1]) {
+    const [a, b] = this.range;
+    this.setRange(at - (at - a) * factor, at + (b - at) * factor);
+  }
+  center(i) {
+    const size = Math.min(this.range[1] - this.range[0], 160);
+    this.setRange(i - size / 2, i + size / 2);
+    this.setHover(i);
+  }
+  setHover(i, y = null) {
     this.hover = i;
+    this.hoverY = y;
     this.draw();
-    this.onHover(i, event);
+    this.onHover?.(i);
   }
+
+  listen() {
+    const c = this.canvas, pointers = new Map();
+    let drag = null, pinch = 0;
+    const local = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    c.addEventListener("pointermove", e => {
+      const [x, y] = local(e);
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, x);
+      if (pointers.size === 2) {
+        const [p, q] = [...pointers.values()], gap = Math.max(10, Math.abs(p - q));
+        if (pinch) this.zoom(pinch / gap, this.at((p + q) / 2));
+        pinch = gap;
+        return;
+      }
+      if (drag) {
+        const shift = (drag.x - x) / this.w * (drag.range[1] - drag.range[0]);
+        if (Math.abs(drag.x - x) > 3) c.classList.add("pan");
+        this.setRange(drag.range[0] + shift, drag.range[1] + shift);
+      }
+      this.setHover(this.index(x), y);
+    });
+    c.addEventListener("pointerdown", e => {
+      if (e.button) return;
+      c.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, local(e)[0]);
+      drag = { x: local(e)[0], range: this.range };
+    });
+    const end = e => { pointers.delete(e.pointerId); drag = null; pinch = 0; c.classList.remove("pan"); };
+    c.addEventListener("pointerup", end);
+    c.addEventListener("pointercancel", end);
+    c.addEventListener("pointerleave", () => this.setHover(null));
+    c.addEventListener("blur", () => this.setHover(null));
+    c.addEventListener("dblclick", () => this.showAll());
+    c.addEventListener("wheel", e => {
+      // Scrolling moves the page, so zoom needs a key or a pinch, which sets ctrlKey.
+      const zooms = e.ctrlKey || e.metaKey;
+      if (!zooms && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      const unit = e.deltaMode ? 20 : 1;
+      if (!zooms) {
+        const shift = e.deltaX * unit / this.w * (this.range[1] - this.range[0]);
+        this.setRange(this.range[0] + shift, this.range[1] + shift);
+      } else {
+        this.zoom(Math.exp(clamp(e.deltaY * unit, -120, 120) * (e.ctrlKey ? 0.01 : 0.002)), this.at(local(e)[0]));
+      }
+    }, { passive: false });
+    c.addEventListener("keydown", e => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (step) {
+        const [a, b] = this.visible(), i = clamp((this.hover ?? b + 1) + step * (e.shiftKey ? 10 : 1), 0, this.times.length - 1);
+        if (i < a || i > b) this.setRange(this.range[0] + i - (i < a ? a : b), this.range[1] + i - (i < a ? a : b));
+        this.setHover(i);
+      } else if (e.key === "+" || e.key === "=") this.zoom(0.8);
+      else if (e.key === "-") this.zoom(1.25);
+      else if (e.key === "Escape") this.showAll();
+      else return;
+      e.preventDefault();
+    });
+  }
+
+  at(x) { return this.range[0] + (x - LEFT) / this.w * (this.range[1] - this.range[0]); }
+  index(x) { const [a, b] = this.visible(); return clamp(Math.floor(this.at(x)), a, b); }
+  x(i) { return LEFT + (i + 0.5 - this.range[0]) / (this.range[1] - this.range[0]) * this.w; }
+  slot() { return this.w / (this.range[1] - this.range[0]); }
+  visible() { return [Math.max(0, Math.floor(this.range[0])), Math.min(this.times.length - 1, Math.ceil(this.range[1]) - 1)]; }
+  css(name) {
+    this.palette ??= {};
+    return this.palette[name] ??= getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
   draw() {
     cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => this.charts.forEach(c => c.draw()));
+    this.frame = requestAnimationFrame(() => this.paint());
   }
-  zoomed() { return this.range[0] > 0 || this.range[1] < this.times.length - 1; }
-}
-
-export class Chart {
-  // options: height, right (margin), label, extent(a, b) -> [min, max],
-  // format(v), paint(chart, ctx)
-  constructor(group, options) {
-    Object.assign(this, { right: 16 }, options, { group });
-    const el = this.el = document.createElement("canvas");
-    el.className = "chart";
-    el.style.height = this.height + "px";
-    el.tabIndex = 0;
-    el.setAttribute("role", "img");
-    el.setAttribute("aria-label", this.label + ". Use the arrow keys to read values. The table has the totals.");
-    group.charts.push(this);
-    group.resize.observe(el);
-    this.listen();
-  }
-  listen() {
-    const g = this.group, el = this.el;
-    el.addEventListener("pointermove", e => {
-      if (g.drag) g.drag[1] = this.index(e);
-      g.setHover(this.index(e), e);
-    });
-    el.addEventListener("pointerleave", () => { if (!g.drag) g.setHover(null); });
-    el.addEventListener("pointerdown", e => {
-      if (e.pointerType !== "mouse" || e.button) return;
-      el.setPointerCapture(e.pointerId);
-      g.drag = [this.index(e), this.index(e)];
-    });
-    el.addEventListener("pointerup", () => {
-      const d = g.drag;
-      g.drag = null;
-      if (d && Math.abs(d[1] - d[0]) >= 3) g.setRange(...d); else g.draw();
-    });
-    el.addEventListener("pointercancel", () => { g.drag = null; g.setHover(null); });
-    el.addEventListener("dblclick", () => g.setRange(0, Infinity));
-    el.addEventListener("blur", () => g.setHover(null));
-    el.addEventListener("keydown", e => {
-      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-      if (e.key === "Escape") g.setRange(0, Infinity);
-      if (!step) return;
-      e.preventDefault();
-      const i = clamp((g.hover ?? g.range[1] + 1) + step * (e.shiftKey ? 10 : 1), ...g.range);
-      const box = el.getBoundingClientRect();
-      g.setHover(i, { clientX: box.left + this.x(i), clientY: box.top + 20 });
-    });
-  }
-  index(e) {
-    const [a, b] = this.group.range;
-    const f = (e.clientX - this.el.getBoundingClientRect().left - LEFT) / this.w;
-    return clamp(a + Math.floor(f * (b - a + 1)), a, b);
-  }
-  x(i) {
-    const [a, b] = this.group.range;
-    return LEFT + (i - a + 0.5) / (b - a + 1) * this.w;
-  }
-  y(v) { return TOP + (this.max - v) / (this.max - this.min) * this.h; }
-
-  draw() {
-    const el = this.el, dpr = devicePixelRatio || 1, W = el.clientWidth;
-    if (!W || !this.group.times.length) return;
-    if (el.width !== Math.round(W * dpr) || el.height !== Math.round(this.height * dpr)) {
-      el.width = Math.round(W * dpr);
-      el.height = Math.round(this.height * dpr);
+  paint() {
+    const c = this.canvas, dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+    if (!W || !H) return;
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+      c.width = Math.round(W * dpr);
+      c.height = Math.round(H * dpr);
     }
-    const ctx = el.getContext("2d");
+    const ctx = c.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, this.height);
-    ctx.font = "12px system-ui, -apple-system, sans-serif";
-    this.w = Math.max(40, W - LEFT - this.right);
-    this.h = this.height - TOP - BOTTOM;
-    const [a, b] = this.group.range;
-    let [lo, hi] = this.extent(a, b);
+    ctx.clearRect(0, 0, W, H);
+    ctx.font = "12px Inter, system-ui, -apple-system, sans-serif";
+    this.w = Math.max(50, W - LEFT - AXIS);
+    this.right = LEFT + this.w;
+    const [a, b] = this.visible(), space = H - GAP * (this.panes.length - 1), total = this.panes.reduce((s, p) => s + p.weight, 0);
+    const ticks = this.times.length ? this.ticks(a, b) : [];
+    let top = 0;
+    for (const p of this.panes) {
+      // A card with a title, the chart and its times. top and h are the chart's.
+      const bar = Math.min((p.legend.offsetHeight || 22) + 24, space / this.panes.length / 2), all = Math.round(space * p.weight / total);
+      Object.assign(p, { top: top + bar, h: all - bar - FOOT });
+      p.legend.style.top = top + 14 + "px";
+      ctx.fillStyle = this.css("--panel");
+      ctx.strokeStyle = this.css("--line");
+      ctx.lineWidth = 1;
+      box(ctx, 0.5, top + 0.5, W - 1, all - 1, 14);
+      ctx.stroke();
+      if (this.times.length) this.pane(p, ctx, a, b, ticks);
+      ctx.textAlign = "center";
+      for (const t of ticks) {
+        ctx.fillStyle = this.css(t.strong ? "--ink" : "--ink-2");
+        ctx.fillText(t.text, clamp(this.x(t.i), LEFT + 14, this.right - 14), p.top + p.h + FOOT / 2);
+      }
+      top += all + GAP;
+    }
+    if (this.hover !== null && this.times.length) this.cross(ctx);
+  }
+  pane(p, ctx, a, b, ticks) {
+    let [lo, hi] = p.extent(a, b);
     if (!(hi > lo)) { const pad = Math.abs(hi) * 0.01 || 0.01; lo -= pad; hi += pad; }
-    const pad = (hi - lo) * 0.05;
-    this.min = lo - pad;
-    this.max = this.pinTop ?? hi + pad;
-    this.axes(ctx, a, b);
+    const head = 10, foot = 8; // a little air
+    p.y = v => p.top + head + (hi - v) / (hi - lo) * (p.h - head - foot);
+    p.value = y => hi - (y - p.top - head) / (p.h - head - foot) * (hi - lo);
+    const step = p.step = niceStep((hi - lo) / Math.max(2, (p.h - head) / 42));
+    const top = Math.min(p.value(p.top + 8), p.limit ?? Infinity), bottom = p.value(p.top + p.h - 8), tags = this.placeTags(p, p.tags?.(b) ?? []);
+    ctx.fillStyle = this.css("--grid");
+    for (const t of ticks) ctx.fillRect(Math.round(this.x(t.i)), p.top, 1, p.h);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (let k = Math.ceil(bottom / step); k * step <= top; k++) {
+      const v = k * step || 0, y = Math.round(p.y(v));
+      ctx.fillStyle = this.css(k === 0 ? "--tag" : "--grid");
+      ctx.fillRect(LEFT, y, this.w, 1);
+      if (tags.some(t => Math.abs(t.at - y) < 18)) continue; // the tag would cover it
+      ctx.fillStyle = this.css("--ink-2");
+      ctx.fillText(p.format(v, step), this.right + 10, y);
+    }
     ctx.save();
     ctx.beginPath();
-    ctx.rect(LEFT, 0, this.w, this.height - BOTTOM + 2);
+    ctx.rect(LEFT, p.top, this.w, p.h);
     ctx.clip();
-    this.paint(this, ctx, a, b);
-    this.cross(ctx);
+    p.paint(p, ctx, a, b);
     ctx.restore();
-    this.after?.(this, ctx, a, b);
+    for (const t of tags) this.tag(ctx, t.at, p.exact(t.value), this.css(t.color));
   }
-  axes(ctx, a, b) {
-    ctx.lineWidth = 1;
-    ctx.fillStyle = css("--ink-2");
-    ctx.textAlign = "right";
+  // Tags label the newest visible values on the axis, moved apart if they overlap.
+  placeTags(p, tags) {
+    const gap = 21, lo = p.top + 10, hi = p.top + p.h - 10;
+    const items = tags.map(t => ({ ...t, y: clamp(p.y(t.value), lo, hi) })).sort((s, t) => s.y - t.y);
+    if (items.length * gap > p.h * 0.6) return []; // the scale matters more
+    items.forEach((t, i) => { t.at = Math.max(t.y, i ? items[i - 1].at + gap : lo); });
+    for (let i = items.length - 1, limit = hi; i >= 0; i--) { items[i].at = Math.min(items[i].at, limit); limit = items[i].at - gap; }
+    return items;
+  }
+  tag(ctx, y, text, fill) {
+    ctx.fillStyle = fill;
+    box(ctx, this.right + 3, Math.round(y) - 10, AXIS - 15, 20, 5);
+    ctx.fillStyle = readable(fill);
+    ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    const step = niceStep((this.max - this.min) / Math.max(2, this.h / 48));
-    for (let v = Math.ceil(this.min / step) * step; v <= this.max + step * 1e-6; v += step) {
-      const y = Math.round(this.y(v)) + 0.5;
-      const zero = Math.abs(v) < step * 1e-6;
-      ctx.strokeStyle = css(zero && this.min < 0 ? "--ink-2" : "--grid");
-      ctx.globalAlpha = zero ? 0.6 : 1;
-      line(ctx, LEFT, y, LEFT + this.w, y);
-      ctx.globalAlpha = 1;
-      ctx.fillText(this.format(zero ? 0 : v, step), LEFT - 8, y);
-    }
-    // Time labels where a new day, month or year begins, or evenly for short ranges.
-    const t = this.group.times, span = t[b] - t[a], n = Math.max(2, Math.floor(this.w / 100));
-    ctx.textBaseline = "top";
-    ctx.textAlign = "center";
-    const count = Math.min(n, b - a + 1);
-    for (let k = 0; k < count; k++) {
-      const i = Math.round(a + (k + 0.5) * (b - a + 1) / count - 0.5);
-      ctx.fillText(tick(t[i], span), clamp(this.x(i), LEFT + 24, LEFT + this.w - 24), this.height - BOTTOM + 7);
-    }
+    ctx.fillText(text, this.right + 10, y);
   }
   cross(ctx) {
-    const g = this.group;
-    if (g.drag && g.drag[0] !== g.drag[1]) {
-      ctx.fillStyle = css("--ink");
-      ctx.globalAlpha = 0.08;
-      const x0 = this.x(g.drag[0]), x1 = this.x(g.drag[1]);
-      ctx.fillRect(Math.min(x0, x1), TOP, Math.abs(x1 - x0), this.h);
-      ctx.globalAlpha = 1;
-    }
-    if (g.hover === null || g.hover < g.range[0] || g.hover > g.range[1]) return;
-    const x = Math.round(this.x(g.hover)) + 0.5;
-    ctx.strokeStyle = css("--ink-2");
+    const x = Math.round(this.x(this.hover));
+    ctx.strokeStyle = this.css("--ink-2");
     ctx.lineWidth = 1;
-    line(ctx, x, TOP, x, TOP + this.h);
+    ctx.setLineDash([3, 3]);
+    for (const q of this.panes) line(ctx, x + 0.5, q.top, x + 0.5, q.top + q.h);
+    const p = this.hoverY !== null && this.panes.find(q => this.hoverY >= q.top && this.hoverY < q.top + q.h);
+    if (p) line(ctx, LEFT, Math.round(this.hoverY) + 0.5, this.right, Math.round(this.hoverY) + 0.5);
+    ctx.setLineDash([]);
+    if (p) this.tag(ctx, this.hoverY, p.exact(p.value(this.hoverY)), this.css("--tag"));
+    const text = this.stamp(this.times[this.hover]), w = ctx.measureText(text).width + 20, left = clamp(x - w / 2, LEFT, this.right - w);
+    const below = p || this.panes.at(-1), y = below.top + below.h + FOOT / 2;
+    ctx.fillStyle = this.css("--tag");
+    box(ctx, left, y - 11, w, 22, 5);
+    ctx.fillStyle = readable(this.css("--tag"));
+    ctx.textAlign = "left";
+    ctx.fillText(text, left + 10, y);
   }
+
+  // ticks are candles at which a round period begins: a month, a day, an hour.
+  ticks(a, b) {
+    const wanted = 78 * this.barSeconds / this.slot();
+    const unit = units.find(u => u.size >= wanted) ?? units.at(-1), out = [];
+    for (let i = Math.max(1, a); i <= b; i++) {
+      const t = this.times[i], before = this.times[i - 1];
+      if (unit.key(t) === unit.key(before)) continue;
+      if (out.length && this.x(i) - this.x(out.at(-1).i) < 44) continue;
+      // Name the year, month or day when it differs from the label before.
+      const now = new Date(t * 1000), was = new Date((out.length ? this.times[out.at(-1).i] : before) * 1000);
+      const first = !out.length && unit.size >= DAY, monthly = unit.size >= 28 * DAY;
+      const newYear = now.getUTCFullYear() !== was.getUTCFullYear(), newMonth = newYear || now.getUTCMonth() !== was.getUTCMonth();
+      let text = clock.format(now), strong = false;
+      if (newYear) [text, strong] = [monthly ? String(now.getUTCFullYear()) : monthYear.format(now), true];
+      else if (monthly) text = month.format(now);
+      else if (newMonth || first) [text, strong] = [date.format(now), true];
+      else if (unit.size >= DAY) text = String(now.getUTCDate());
+      else if (now.getUTCDate() !== was.getUTCDate()) [text, strong] = [date.format(now), true];
+      out.push({ i, text, strong });
+    }
+    return out;
+  }
+  stamp(t) { return (this.barSeconds >= DAY ? full : fullTime).format(t * 1000).replace(",", ""); }
 }
 
+const DAY = 86400;
+const utc = o => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...o });
+const month = utc({ month: "short" }), date = utc({ day: "numeric", month: "short" });
+const monthYear = utc({ month: "short", year: "numeric" });
+const clock = utc({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const full = utc({ weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const fullTime = utc({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const every = size => ({ size, key: t => Math.floor(t / size) });
+const months = n => ({ size: n * 30 * DAY, key: t => { const d = new Date(t * 1000); return Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / n); } });
+const units = [...[300, 900, 1800, 3600, 7200, 14400, 21600, 43200, DAY, 2 * DAY, 4 * DAY, 7 * DAY, 14 * DAY].map(every), ...[1, 2, 3, 6, 12, 24, 60].map(months)];
+
+const box = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); };
 const line = (ctx, x0, y0, x1, y1) => { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); };
 
 function niceStep(raw) {
@@ -177,137 +283,86 @@ function niceStep(raw) {
   return [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw * 0.999);
 }
 
-const fmt = o => new Intl.DateTimeFormat(undefined, { timeZone: "UTC", ...o });
-const tickLong = fmt({ month: "short", year: "numeric" });
-const tickDay = fmt({ day: "numeric", month: "short" });
-const tickTime = fmt({ day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const tick = (t, span) => (span > 200 * 86400 ? tickLong : span > 5 * 86400 ? tickDay : tickTime).format(t * 1000);
-
-// Lines: series = [{ values, stroke (css variable), dash, label }], one value
-// per candle or null.
-export function lineChart(group, options, series) {
-  const visible = () => series.filter(s => !s.hidden);
-  return new Chart(group, {
-    ...options,
-    right: options.labels ? 150 : 16,
-    extent(a, b) {
-      let lo = 0, hi = 0;
-      for (const s of visible()) for (let i = a; i <= b; i++) {
-        const v = s.values[i];
-        if (v !== null) { if (v < lo) lo = v; if (v > hi) hi = v; }
-      }
-      return [lo, hi];
-    },
-    paint(c, ctx, a, b) {
-      ctx.lineJoin = "round";
-      // The strategy picked in the table is drawn last, on top.
-      for (const s of visible().sort((x, y) => !!x.on - !!y.on)) {
-        ctx.strokeStyle = css(s.stroke);
-        ctx.lineWidth = s.on ? 2.5 : 1.75;
-        ctx.setLineDash(s.dash ? [5, 4] : []);
-        ctx.beginPath();
-        let pen = false;
-        for (let i = a; i <= b; i++) {
-          if (s.values[i] === null) { pen = false; continue; }
-          ctx[pen ? "lineTo" : "moveTo"](c.x(i), c.y(s.values[i]));
-          pen = true;
-        }
-        ctx.stroke();
-        ctx.setLineDash([]);
-        const h = group.hover;
-        if (h !== null && s.values[h] !== null) dot(ctx, c.x(h), c.y(s.values[h]), 4, css(s.stroke));
-      }
-    },
-    after(c, ctx, a, b) {
-      if (!options.labels) return;
-      const items = visible().filter(s => s.values[b] !== null).map(s => ({ s, y: c.y(s.values[b]) })).sort((p, q) => p.y - q.y);
-      const gap = 15, bottom = c.height - BOTTOM;
-      items.forEach((it, i) => { it.at = Math.max(it.y, i ? items[i - 1].at + gap : TOP + 4); });
-      for (let i = items.length - 1, limit = bottom; i >= 0; i--, limit -= gap) items[i].at = Math.min(items[i].at, limit);
-      const x = LEFT + c.w;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      for (const { s, y, at } of items) {
-        ctx.strokeStyle = css(s.stroke);
-        ctx.lineWidth = 1;
-        line(ctx, x + 2, y, x + 12, at);
-        ctx.fillStyle = css("--ink");
-        ctx.fillText(ellipsis(ctx, s.label, c.right - 20), x + 16, at);
-      }
-    },
-  });
+// readable picks dark or light text for a fill.
+function readable(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= 0.04 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? "#0b0e12" : "#fff";
 }
 
-function ellipsis(ctx, text, width) {
-  if (ctx.measureText(text).width <= width) return text;
-  while (text && ctx.measureText(text + "…").width > width) text = text.slice(0, -1);
-  return text.trimEnd() + "…";
+// paintLines draws series = [{ values, stroke, dash, on, dim }], one value per
+// candle or null. The one that is on is drawn last, on top.
+export function paintLines(stack, p, ctx, a, b, series) {
+  ctx.lineJoin = "round";
+  for (const s of [...series].sort((x, y) => !!x.on - !!y.on)) {
+    ctx.strokeStyle = stack.css(s.stroke);
+    ctx.lineWidth = s.on ? 2.5 : 1.75;
+    ctx.globalAlpha = s.dim ? 0.4 : 1;
+    ctx.setLineDash(s.dash ? [4, 3] : []);
+    ctx.beginPath();
+    let pen = false;
+    for (let i = Math.max(0, a - 1); i <= Math.min(b + 1, s.values.length - 1); i++) {
+      if (s.values[i] === null) { pen = false; continue; }
+      ctx[pen ? "lineTo" : "moveTo"](stack.x(i), p.y(s.values[i]));
+      pen = true;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.globalAlpha = 1;
 }
 
-function dot(ctx, x, y, r, fill) {
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, 7);
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.strokeStyle = css("--surface");
-  ctx.lineWidth = 2;
-  ctx.stroke();
-}
-
-// Candles with the trades and holding periods of one strategy.
-// picked() -> { trades: [{ i, side }], held: [[from, to]], stroke } or null.
-export function candleChart(group, options, bars, picked) {
-  return new Chart(group, {
-    ...options,
-    extent(a, b) {
-      let lo = Infinity, hi = -Infinity;
-      for (let i = a; i <= b; i++) { lo = Math.min(lo, bars[i].l); hi = Math.max(hi, bars[i].h); }
-      return [lo - (hi - lo) * 0.04, hi + (hi - lo) * 0.04];
-    },
-    paint(c, ctx, a, b) {
-      const p = picked(), slot = c.w / (b - a + 1);
-      if (p) {
-        ctx.fillStyle = css(p.stroke);
-        ctx.globalAlpha = 0.1;
-        for (const [from, to] of p.held) {
-          if (to < a || from > b) continue;
-          const x0 = c.x(Math.max(from, a)) - slot / 2;
-          ctx.fillRect(x0, TOP, c.x(Math.min(to, b)) + slot / 2 - x0, c.h);
-        }
-        ctx.globalAlpha = 1;
-      }
-      if (slot < 2) {
-        ctx.strokeStyle = css("--ink-2");
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        for (let i = a; i <= b; i++) ctx[i === a ? "moveTo" : "lineTo"](c.x(i), c.y(bars[i].c));
-        ctx.stroke();
-      } else {
-        const body = Math.max(1, Math.min(12, slot * 0.7));
-        for (let i = a; i <= b; i++) {
-          const k = bars[i], x = c.x(i), y0 = c.y(Math.max(k.o, k.c)), y1 = c.y(Math.min(k.o, k.c));
-          ctx.fillStyle = css(k.c >= k.o ? "--up" : "--down");
-          ctx.fillRect(x - 0.5, c.y(k.h), 1, Math.max(1, c.y(k.l) - c.y(k.h)));
-          ctx.fillRect(x - body / 2, y0, body, Math.max(1, y1 - y0));
-        }
-      }
-      if (!p) return;
-      for (const t of p.trades) {
-        if (t.i < a || t.i > b) continue;
-        const buy = t.side === "Buy", x = c.x(t.i), d = buy ? 1 : -1;
-        const y = clamp(c.y(buy ? bars[t.i].l : bars[t.i].h) + 5 * d, TOP + 10, TOP + c.h - 10);
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x - 5.5, y + 9 * d);
-        ctx.lineTo(x + 5.5, y + 9 * d);
-        ctx.closePath();
-        ctx.lineWidth = 2.5;
-        ctx.lineJoin = "round";
-        ctx.strokeStyle = css("--surface");
-        ctx.stroke();
-        ctx.fillStyle = css(p.stroke);
-        ctx.fill();
-      }
-    },
-  });
+// paintCandles draws candles over their volume, and the trades of strategies:
+// [{ trades: [{ i, side }], held: [[from, to]], stroke }]. If there is just one,
+// the time it holds a position is shaded.
+export function paintCandles(stack, p, ctx, a, b, bars, strategies) {
+  const slot = stack.slot(), body = Math.max(1, Math.min(14, Math.floor(slot * 0.72))), bottom = p.top + p.h - 1;
+  if (strategies.length === 1) {
+    ctx.fillStyle = stack.css(strategies[0].stroke);
+    ctx.globalAlpha = 0.09;
+    for (const [from, to] of strategies[0].held) {
+      if (to < a || from > b) continue;
+      const x = stack.x(from) - slot / 2;
+      ctx.fillRect(x, p.top, stack.x(to) + slot / 2 - x, p.h);
+    }
+    ctx.globalAlpha = 1;
+  }
+  let most = 0;
+  for (let i = a; i <= b; i++) most = Math.max(most, bars[i].v);
+  ctx.globalAlpha = 0.3;
+  for (let i = a; most && i <= b; i++) {
+    const k = bars[i], height = k.v / most * p.h * 0.16;
+    ctx.fillStyle = stack.css(k.c >= k.o ? "--up" : "--down");
+    ctx.fillRect(stack.x(i) - body / 2, bottom - height, body, height);
+  }
+  ctx.globalAlpha = 1;
+  if (slot < 1.6) {
+    ctx.strokeStyle = stack.css("--ink");
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let i = a; i <= b; i++) ctx[i === a ? "moveTo" : "lineTo"](stack.x(i), p.y(bars[i].c));
+    ctx.stroke();
+  } else {
+    for (let i = a; i <= b; i++) {
+      const k = bars[i], x = Math.round(stack.x(i)), high = p.y(Math.max(k.o, k.c)), low = p.y(Math.min(k.o, k.c));
+      ctx.fillStyle = stack.css(k.c >= k.o ? "--up" : "--down");
+      ctx.fillRect(x, p.y(k.h), 1, Math.max(1, p.y(k.l) - p.y(k.h)));
+      if (body > 1) ctx.fillRect(x - Math.floor(body / 2), high, body, Math.max(1, low - high));
+    }
+  }
+  for (const t of strategies.flatMap(s => s.trades.map(x => ({ ...x, stroke: s.stroke })))) {
+    if (t.i < a || t.i > b) continue;
+    const d = t.side === "Buy" ? 1 : -1, x = stack.x(t.i);
+    const y = clamp(p.y(d > 0 ? bars[t.i].l : bars[t.i].h) + 5 * d, p.top + 12, bottom - 12);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 5, y + 8 * d);
+    ctx.lineTo(x + 5, y + 8 * d);
+    ctx.closePath();
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = stack.css("--panel");
+    ctx.stroke();
+    ctx.fillStyle = stack.css(t.stroke);
+    ctx.fill();
+  }
 }

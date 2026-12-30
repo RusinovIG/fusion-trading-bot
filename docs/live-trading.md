@@ -34,7 +34,7 @@ Before trading, the bot checks that your clock is right, that no other orders ar
 
 ## When something goes wrong
 
-**Ctrl+C** stops the bot after an order in progress is finished. It does not sell. Start the same command again to continue.
+**Ctrl+C**, or closing the terminal, stops the bot after an order in progress is finished. It does not sell. Start the same command again to continue.
 
 **"The outcome of an order is unknown."** The connection failed while an order was being sent, and it could not be found afterwards. The API has no order ID of your own to look for, so sending again could buy twice. The strategy stops instead. Check your orders in Fusion, then restart the session. It searches again, books the order if it exists and continues.
 

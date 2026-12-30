@@ -69,7 +69,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", name, usage)
 		os.Exit(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := untilStopped()
 	defer stop()
 	a := &app{flags: flag.NewFlagSet(name, flag.ExitOnError), log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	a.flags.StringVar(&a.data, "data", "data", "folder for candles")
@@ -81,6 +81,19 @@ func main() {
 		stop()
 		os.Exit(1)
 	}
+}
+
+// untilStopped returns a context that ends with Ctrl+C, a request to terminate,
+// or the terminal being closed, so that a session can always finish cleanly.
+func untilStopped() (context.Context, context.CancelFunc) {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // nohup asks to go on without the terminal
+		signals = append(signals, syscall.SIGHUP)
+	}
+	// Whatever reads the output, for example tee, may be gone first. Writing to it
+	// must not kill the program before it has finished.
+	signal.Ignore(syscall.SIGPIPE)
+	return signal.NotifyContext(context.Background(), signals...)
 }
 
 func (a *app) store() market.Store     { return market.Store{Dir: a.data} }
@@ -244,6 +257,7 @@ func (a *app) dashboard(ctx context.Context, addr string) error {
 	}
 	srv := web.New(addr, (&web.Server{
 		Store: a.store(), Reports: a.reports(), Log: a.log, Configs: a.configs, Command: a.sessionCommand,
+		Unlock: func(name string) string { return "rm -f " + shellQuote(session.LockPath(a.stateDir, name)) },
 	}).Handler())
 	go func() {
 		<-ctx.Done()
@@ -284,7 +298,7 @@ func shellQuote(s string) string {
 }
 
 func runSession(ctx context.Context, a *app, args []string) error {
-	path := a.flags.String("config", "configs/paper.yaml", "session to run")
+	path := a.flags.String("config", session.DefaultConfig, "session to run")
 	addr := a.flags.String("addr", "127.0.0.1:8080", `dashboard address, "" for none`)
 	allow := a.flags.Bool("live", false, "allow strategies with mode: live to trade with real money")
 	if err := a.parse(args); err != nil {
