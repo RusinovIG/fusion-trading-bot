@@ -1,0 +1,20 @@
+# REAL MONEY. One strategy trades, the others run on paper next to it.
+# Copy this file to configs/local/, read docs/live-trading.md, then start with:
+#   fusionbot session --config configs/local/live.yaml --live
+name: BTC live
+pair: BTC-EUR
+interval: 1h
+cash: 50            # per strategy. The live one never uses more than this.
+
+live:               # required for a live strategy
+  max_order: 50     # largest single buy, in the quote asset
+  max_loss: 0.10    # down 10%: sell everything and stop
+  max_slippage: 0.005  # skip an order if the book is 0.5% worse than the last close
+
+strategies:
+  - strategy: sma-cross
+    label: SMA live
+    mode: live
+  - strategy: sma-cross
+    label: SMA paper      # same settings: shows how far paper is from reality
+  - strategy: buy-and-hold
