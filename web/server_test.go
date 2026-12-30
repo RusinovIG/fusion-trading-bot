@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/RusinovIG/fusion-trading-bot/engine"
 	"github.com/RusinovIG/fusion-trading-bot/market"
+	"github.com/RusinovIG/fusion-trading-bot/session"
 	_ "github.com/RusinovIG/fusion-trading-bot/strategy/builtin"
 )
 
@@ -20,7 +22,9 @@ func TestServer(t *testing.T) {
 	if err := st.Save("BTC-EUR", "1d", cs); err != nil {
 		t.Fatal(err)
 	}
-	h := (&Server{Store: st, Reports: engine.Reports{Dir: t.TempDir()}, Log: slog.New(slog.DiscardHandler)}).Handler()
+	configs := t.TempDir()
+	h := (&Server{Store: st, Reports: engine.Reports{Dir: t.TempDir()}, Log: slog.New(slog.DiscardHandler),
+		Configs: configs, Command: func(p string) string { return "run " + p }}).Handler()
 	call := func(method, path, body string, header ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(context.Background(), method, "http://127.0.0.1:8080"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -53,6 +57,20 @@ func TestServer(t *testing.T) {
 		}
 	}
 
+	paper := `{"name":"My: \"test\" #1","pair":"BTC-EUR","interval":"5m","cash":500,"strategies":[{"strategy":"sma-cross","params":{"fast":5}}]}`
+	w = call("POST", "/api/sessions", paper)
+	var s setup
+	if json.Unmarshal(w.Body.Bytes(), &s); w.Code != 200 || s.ID != "session-my-test-1" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	c, err := session.LoadConfig(filepath.Join(configs, "my-test-1.yaml"))
+	if err != nil || c.Name != `My: "test" #1` || c.HasLive() || c.Strategies[0].Params["fast"] != 5 || c.Strategies[0].Cash != 500 || c.Poll != session.DefaultPoll {
+		t.Fatalf("%v, %+v", err, c)
+	}
+	if w = call("GET", "/api/sessions", ""); !strings.Contains(w.Body.String(), s.ID) {
+		t.Errorf("not listed: %s", w.Body)
+	}
+
 	rejected := []struct {
 		name string
 		code int
@@ -62,6 +80,10 @@ func TestServer(t *testing.T) {
 		{"other host", 403, call("GET", "/api/runs", "", "Host", "evil.example")},
 		{"form post", 415, call("POST", "/api/backtests", good, "Content-Type", "text/plain")},
 		{"path traversal", 400, call("POST", "/api/backtests", strings.Replace(good, "BTC-EUR", "../x", 1))},
+		{"same session name", 409, call("POST", "/api/sessions", paper)},
+		{"live session", 400, call("POST", "/api/sessions", `{"name":"x","pair":"BTC-EUR","interval":"5m","cash":5,"strategies":[{"strategy":"dca","mode":"live"}]}`)},
+		{"session without strategies", 400, call("POST", "/api/sessions", `{"name":"x","pair":"BTC-EUR","interval":"5m","cash":5}`)},
+		{"session pair", 400, call("POST", "/api/sessions", `{"name":"x","pair":"../x","interval":"5m","cash":5,"strategies":[{"strategy":"dca"}]}`)},
 		{"unknown run", 404, call("GET", "/api/runs/..%2F..%2Fetc", "")},
 	}
 	for _, r := range rejected {

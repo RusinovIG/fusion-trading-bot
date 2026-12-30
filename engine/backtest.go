@@ -20,8 +20,8 @@ import (
 // Spec names a strategy and its parameters in a config file.
 type Spec struct {
 	Strategy string          `yaml:"strategy" json:"strategy"`
-	Label    string          `yaml:"label" json:"label"`
-	Params   strategy.Params `yaml:"params" json:"params"`
+	Label    string          `yaml:"label,omitempty" json:"label"`
+	Params   strategy.Params `yaml:"params,omitempty" json:"params"`
 }
 
 // Instance is a Spec that has been checked and built.

@@ -38,6 +38,8 @@ Running `fetch` again only downloads what is missing. You can also start backtes
 
 ## Compare strategies on live prices
 
+Open the dashboard and choose **New session**. It saves a config and shows the command that starts the session in a terminal. Or start from an example:
+
 ```bash
 ./fusionbot session --config configs/paper.yaml
 ```

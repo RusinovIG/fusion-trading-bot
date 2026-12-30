@@ -5,28 +5,36 @@ package session
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/RusinovIG/fusion-trading-bot/engine"
 	"github.com/RusinovIG/fusion-trading-bot/market"
 )
+
+// DefaultPoll is how often a session asks for new candles.
+const DefaultPoll = 15 * time.Second
 
 // Config describes a session.
 type Config struct {
 	Name       string        `yaml:"name"`
 	Pair       string        `yaml:"pair"`
 	Interval   string        `yaml:"interval"`
-	Poll       time.Duration `yaml:"poll"` // how often to ask for new candles
-	Cash       float64       `yaml:"cash"` // starting cash per strategy, in the quote asset
-	Live       LiveLimits    `yaml:"live"`
+	Poll       time.Duration `yaml:"poll,omitempty"` // how often to ask for new candles
+	Cash       float64       `yaml:"cash,omitempty"` // starting cash per strategy, in the quote asset
+	Live       LiveLimits    `yaml:"live,omitempty"`
 	Strategies []Entry       `yaml:"strategies"`
 }
 
 // Entry is a strategy in a session.
 type Entry struct {
 	engine.Spec `yaml:",inline"`
-	Mode        string  `yaml:"mode"` // "paper" (default) or "live"
-	Cash        float64 `yaml:"cash"` // overrides Config.Cash
+	Mode        string  `yaml:"mode,omitempty"` // "paper" (default) or "live"
+	Cash        float64 `yaml:"cash,omitempty"` // overrides Config.Cash
 }
 
 // LiveLimits protect the live strategy. All are required to trade live.
@@ -38,12 +46,43 @@ type LiveLimits struct {
 
 // LoadConfig reads and checks a session config.
 func LoadConfig(path string) (Config, error) {
-	c := Config{Poll: 15 * time.Second, Cash: 1000}
+	c := Config{Poll: DefaultPoll, Cash: 1000}
 	if err := engine.LoadYAML(path, &c); err != nil {
 		return c, err
 	}
 	return c, c.Validate()
 }
+
+// ErrExists means a session with the same name was set up before.
+var ErrExists = errors.New("a session with this name exists already, choose another name")
+
+// WriteConfig checks a config and saves it as <dir>/<name>.yaml. It never
+// overwrites a file.
+func WriteConfig(dir string, c Config) (string, error) {
+	b, err := yaml.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	if err := c.Validate(); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, engine.Slug(c.Name)+".yaml")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return "", ErrExists
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(b)
+	return path, errors.Join(err, f.Close())
+}
+
+// ReportID is the id of the report a session with this name writes.
+func ReportID(name string) string { return "session-" + engine.Slug(name) }
 
 // Validate fills in defaults and checks the config.
 func (c *Config) Validate() error {

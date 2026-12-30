@@ -94,7 +94,7 @@ func New(cfg Config, api API, trader Trader, stateDir string, reports engine.Rep
 }
 
 // ReportID is the report this session writes to.
-func (s *Session) ReportID() string { return "session-" + engine.Slug(s.cfg.Name) }
+func (s *Session) ReportID() string { return ReportID(s.cfg.Name) }
 
 // Run runs until ctx is cancelled.
 func (s *Session) Run(ctx context.Context) error {
